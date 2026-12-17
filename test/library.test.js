@@ -55,6 +55,25 @@ const run = () => {
         eq(names.join(','), 'a.mp4,b.m4a', `实际收进：${names.join(',')}`);
     });
 
+    check('文档类后缀直接忽略：播放器不认文档类型', () => {
+        // 目标不是"少一个分类"，是这些文件根本不进列表 —— 进了也只会是一条
+        // 点了没反应的条目（没有可播的画面，也没有可读的渲染分支）。
+        const media = require('./build/shared/core/media');
+        for (const name of ['a.pdf', 'b.txt', 'c.md', 'd.markdown', 'e.log', 'f.json']) {
+            eq(media.getMediaType(name), 'other', `${name} 必须落 other`);
+        }
+        // 网络侧的 MIME 判据同样不许认：text/* 与 application/pdf 都是文档
+        eq(media.getMediaType('x', 'text/plain'), 'other', 'text/plain 不能归成媒体');
+        eq(media.getMediaType('x', 'application/pdf'), 'other', 'application/pdf 不能归成媒体');
+        eq(media.getMediaType('x', 'application/json'), 'other', 'application/json 不能归成媒体');
+        // 扫盘侧：这些文件被 buildLibraryFiles 过滤掉，只剩真正的媒体
+        const files = lib.buildLibraryFiles([
+            entry('docs/readme.md'), entry('docs/manual.pdf'),
+            entry('docs/notes.txt'), entry('docs/clip.mp4'),
+        ]);
+        eq(files.map((f) => f.name).join(','), 'clip.mp4', '目录里的文档不能进列表');
+    });
+
     check('数字命名的目录整本成组，按页码排', () => {
         const files = lib.buildLibraryFiles([
             entry('manga/10.jpg'), entry('manga/9.jpg'), entry('manga/1.jpg'),

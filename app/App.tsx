@@ -123,7 +123,7 @@ const PlayerLayout: React.FC = () => {
    *
    * ## 两道过滤都在这里，不在球里
    *
-   *  · `isPlayableMedia` 挡掉文档、画廊占位、other —— 它们进播放列表只会是
+   *  · `isPlayableMedia` 挡掉画廊占位、other —— 它们进播放列表只会是
    *    一条点了没反应的条目（`canPlayback` 对这些一律返回 false）；
    *  · 已在列表里的 URL 不再重复入列（同一条可能被推两次）。
    *

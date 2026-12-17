@@ -350,7 +350,7 @@ export const usePlay = (): UsePlayReturn => {
     // 播放
     const play = useCallback(async () => {
         const file = currentFileRef.current;
-        // 图集走幻灯片模式：无 video 元素时直接翻转播放态（文档是静态页，不算幻灯片）
+        // 图集走幻灯片模式：无 video 元素时直接翻转播放态（静态页不算幻灯片）
         if (!videoRef.current) {
             const list = playlistRef.current;
             if (file && canPlayback(file.mediaType, list.currentIndex, list.files.length)) {
@@ -384,10 +384,10 @@ export const usePlay = (): UsePlayReturn => {
     /**
      * 切换播放/暂停。
      *
-     * 返回「本次是否真的改变了播放态」：静态页（画廊占位/other）与文档没有播放态，
+     * 返回「本次是否真的改变了播放态」：静态页（画廊占位/other）没有播放态，
      * 已经在末项的幻灯片也无从推进（轮播 effect 会在同一帧把它按回暂停），
      * 这些情况都不响应。调用方据此决定要不要弹「播放中」提示 —— 让它按媒体类型
-     * 自行判断等于把同一个事实存两份，两边迟早对不上（文档可翻页，却没有播放态）。
+     * 自行判断等于把同一个事实存两份，两边迟早对不上（图集可翻页，末项却没有播放态）。
      */
     const togglePlay = useCallback((): boolean => {
         if (!videoRef.current) {
@@ -638,7 +638,7 @@ export const usePlay = (): UsePlayReturn => {
         commitPlaylist({ ...prev, currentIndex: prevIdx });
     }, []);
 
-    // 顺序翻页：图集/文档阅读专用，不受播放模式影响。
+    // 顺序翻页：图集阅读专用，不受播放模式影响。
     // 背景：nextTrack 在 Random 模式下随机跳页、SingleLoop 下卡住，
     // 轮播和翻页走它会导致“剧情顺序混乱”，这里永远按列表顺序走。
     // 到头即停不回绕：看完末页突然跳回 P1 是迷惑行为，轮播到末页自然停住即是"读完"
@@ -935,8 +935,8 @@ export const usePlay = (): UsePlayReturn => {
             return;
         }
 
-        // 非音视频流走图集 / 文档 / 其他展示分支：**只否决，不点亮**。
-        // 文档/画廊占位/other 是静态页保持暂停（否则暂停键误导 + 控制条自动隐藏，
+        // 非音视频流走图集 / 其他展示分支：**只否决，不点亮**。
+        // 画廊占位/other 是静态页保持暂停（否则暂停键误导 + 控制条自动隐藏，
         // 用户连点哪里播都找不到），已在末项的图集同样不进入 —— 轮播无从继续。
         // 开关本身由入列处（openNewContent）与用户按键打开：换源替用户决定要不要播，
         // 就是「暂停后翻一页又自己播起来」的成因。
@@ -1081,7 +1081,7 @@ export const usePlay = (): UsePlayReturn => {
         /**
          * 元素离场时解绑。
          *
-         * 音视频分支与图集/文档分支互斥，切到后者时 React 会把 <video> 整个卸载。
+         * 音视频分支与图集分支互斥，切到后者时 React 会把 <video> 整个卸载。
          * 摘除的媒体元素**不会自己断开**：规范只要求它暂停，src 与资源加载都还在，
          * 于是后台继续拉流、继续占解码器，直到被回收。真正能中止它的是
          * `removeAttribute('src') + load()` —— 偏偏这时 videoRef.current 已被 React

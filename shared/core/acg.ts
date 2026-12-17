@@ -9,7 +9,7 @@ import type {
     ResolvedProbeMedia,
 } from '../meta';
 
-/** ACG 专属资源判定：站点 + 图床域名。嗅探过滤（isSniffExcluded）与画廊流程读的是这一份 */
+/** ACG 站点域名（站点 + 图床） */
 const ACG_HOST_SUFFIXES = ['acgmho.com', 'acgnngca.com', 'acgnfl.com', 'acg-hentai.com'];
 
 /** e-hentai 站点域名（含图集页与图床） */
@@ -25,10 +25,10 @@ const hostMatches = (url: string | undefined | null, suffixes: string[]): boolea
     }
 };
 
-/** 命中者不进嗅探列表，一律走画廊流程 */
+/** 是否为 ACG 站点地址（含图床） */
 export const isAcgUrl = (url: string | undefined | null): boolean => hostMatches(url, ACG_HOST_SUFFIXES);
 
-/** 是否为 e-hentai 地址（同样走画廊流程，不进嗅探列表） */
+/** 是否为 e-hentai 地址 */
 export const isEhentaiUrl = (url: string | undefined | null): boolean => hostMatches(url, EHENTAI_HOST_SUFFIXES);
 
 /**

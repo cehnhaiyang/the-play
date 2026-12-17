@@ -34,8 +34,8 @@ const run = () => {
     const C = require('./build/extension/src/shared/classify.js');
     const CONST = require('./build/shared/core/index.js');
 
-    const classify = (url, contentType, documentUrl) =>
-        C.classifyResponse({ url, contentType: contentType || '', documentUrl });
+    const classify = (url, contentType) =>
+        C.classifyResponse({ url, contentType: contentType || '' });
 
     /* ====================================================================== */
     /* 1. content-type 判据                                                     */
@@ -121,8 +121,8 @@ const run = () => {
         }
     });
 
-    check('file: 必须排除（ACG 落盘页轮播会刷屏）', () => {
-        // 落盘页正是 file://，hostname 为空走不进域名排除，img 又是 no-referrer。
+    check('file: 必须排除（本地文件进列表零作用）', () => {
+        // 落盘页正是 file://，不收进来，否则轮播每翻一页就往列表里推一条。
         eq(classify('file:///D:/saved/001.jpg', 'image/jpeg'), null);
     });
 
@@ -163,38 +163,8 @@ const run = () => {
     });
 
     /* ====================================================================== */
-    /* 4. ACG 排除                                                              */
+    /* 4. 站点判定                                                              */
     /* ====================================================================== */
-
-    check('ACG 域名与其子域被排除', () => {
-        for (const host of ['acgmho.com', 'www.acgmho.com', 'cdn.acgnngca.com', 'acg-hentai.com']) {
-            eq(classify(`https://${host}/x.jpg`, 'image/jpeg'), null, `${host} 属 ACG，走画廊流程`);
-        }
-    });
-
-    check('ACG 页面下挂的第三方资源也被排除（documentUrl 命中）', () => {
-        eq(classify('https://cdn.other.com/x.jpg', 'image/jpeg', 'https://acgmho.com/g/123'), null);
-    });
-
-    check('非 ACG 域名不受影响（后缀匹配不能过宽）', () => {
-        // notacgmho.com 不该被当成 acgmho.com 的子域
-        assert(classify('https://notacgmho.com/x.jpg', 'image/jpeg') !== null, 'notacgmho.com 不是 ACG 域');
-    });
-
-    check('E-Hentai 域名与图床被排除', () => {
-        // 一本 685 页的书会把 685 条图片刷进嗅探列表 —— 比 ACG 的封面更严重。
-        // 图床域名（hath.network）必须一起挡：图片直链就在那个域上。
-        for (const host of [
-            'e-hentai.org', 'www.e-hentai.org', 'exhentai.org',
-            'ehgt.org', 'vejxhvl.ocodorckuliu.hath.network',
-        ]) {
-            eq(classify(`https://${host}/x.jpg`, 'image/jpeg'), null, `${host} 属 E-Hentai，走画廊流程`);
-        }
-    });
-
-    check('E-Hentai 页面下挂的第三方资源也被排除（documentUrl 命中）', () => {
-        eq(classify('https://cdn.other.com/x.jpg', 'image/jpeg', 'https://e-hentai.org/g/1/abc/'), null);
-    });
 
     check('站点判定按主机名，不按 gid（两站 gid 都是数字）', () => {
         // "粘贴链接直接抓取"这个入口没有站点选择器，只能靠域名反推站点。
@@ -774,57 +744,6 @@ const run = () => {
         // 失败要落在一个能显示出来的状态上，而不是只 setTabs([])
         assert(/setTabsError\(/.test(src), 'refreshTabs 没有把失败记进 tabsError');
         assert(/标签栏不可用/.test(src), '失败原因没有画到界面上');
-    });
-
-    /* ====================================================================== */
-    /* 8.7 ACG 排除：三条采集路径共用一份判据                                     */
-    /* ====================================================================== */
-
-    /**
-     * 判据本身能直接调，就**直接调**（不是 grep 源码）：一个恒返回 false 的
-     * `isSniffExcluded` 在文本断言下照样全绿 —— 那样钉住的只是名字。
-     *
-     * 覆盖三态：资源地址命中、宿主页面命中、两条都不命中。
-     */
-    check('isSniffExcluded：资源地址与宿主页面两条都要看', () => {
-        const { isSniffExcluded } = C;
-        assert(typeof isSniffExcluded === 'function', 'classify.ts 没有导出 isSniffExcluded');
-
-        // 直链就在 ACG 域上（含子域）
-        eq(isSniffExcluded('https://acgmho.com/x.jpg'), true, 'ACG 直链');
-        eq(isSniffExcluded('https://cdn.acgnngca.com/x.jpg'), true, 'ACG 子域');
-        // 直链在别处、页面在 ACG 站：只看地址会漏掉一整本漫画
-        eq(isSniffExcluded('https://cdn.other.com/x.jpg', 'https://acgmho.com/g/123'), true,
-            '宿主页面是 ACG 站时第三方直链也要挡');
-        // e-hentai 的图床（一本 685 页的书，图片直链全在那个域上）
-        eq(isSniffExcluded('https://vejxhvl.ocodorckuliu.hath.network/x.jpg'), true, 'hath 图床');
-        eq(isSniffExcluded('https://cdn.other.com/x.jpg', 'https://e-hentai.org/g/1/abc/'), true,
-            '宿主页面是 e-hentai 时也要挡');
-
-        // 三态齐全：普通站点、普通资源一律放行
-        eq(isSniffExcluded('https://a.com/x.mp4', 'https://a.com/page'), false, '普通资源不该被挡');
-        eq(isSniffExcluded('https://notacgmho.com/x.jpg'), false, '子域判据不能过宽');
-        eq(isSniffExcluded(undefined), false, '没有地址时不能当成命中');
-        eq(isSniffExcluded(''), false, '空串同理');
-    });
-
-    /**
-     * 结构性守卫（这段代码在 service worker 里，Node 里 require 不了）。
-     *
-     * 实测过的漏洞：这条判据原先只写在 `classifyResponse` 里，于是**只有网络层
-     * 拦得住** —— 页内扫描照收不误。在 ACG 站上开着嗅探逛一圈，列表就被封面
-     * 刷满，而这正是那道闸存在的理由。
-     */
-    check('页内扫描也调 isSniffExcluded', () => {
-        const src = fs.readFileSync(
-            path.join(ROOT, 'extension', 'src', 'background', 'service-worker.ts'), 'utf8');
-
-        const start = src.indexOf('const itemFromCandidate');
-        assert(start > 0, '找不到页内扫描的 itemFromCandidate');
-        // 取到函数结束：下一个顶层 `};` 收尾（内部函数的收尾都有缩进）
-        const body = src.slice(start, src.indexOf('\n};', start));
-        assert(/isSniffExcluded\(/.test(body),
-            'itemFromCandidate 没有排除 ACG / E-Hentai 资源 —— 网络层拦得住，页内扫描会把封面刷进列表');
     });
 
     /* ====================================================================== */

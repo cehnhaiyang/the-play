@@ -10,31 +10,30 @@
  *  - `isPlayableMedia`：入列过滤读它 —— 主窗口收推送时筛一道、嗅探球推之前筛一道；
  *  - `canPlayback`：播放键可用性 + `togglePlay()` 返回值 + 轮播末项守卫，**三处**读它。
  *
- * 与 DOM 无关：插件侧也要判（画廊/文档在插件里同样存在）。
+ * 与 DOM 无关：插件侧也要判（画廊在插件里同样存在）。
  */
 import type { MediaType } from '../meta';
 
 /**
  * 是否为「幻灯片」型媒体：没有 video 元素，播放态即自动轮播开关。
  *
- * 只有图集算：轮播只为图集实现，把文档算进来会让它一打开就进播放态却永不翻页，
- * 而控制条因「正在播放」自动隐藏 —— 用户面对静止的文档找不到控制条。文档是
- * 逐行读的，自动翻页本来也会打断阅读。画廊占位/other 是纯静态页，同理不算。
+ * 只有图集算：轮播只为图集实现，别的类型算进来会让它一打开就进播放态却永不
+ * 翻页，而控制条因「正在播放」自动隐藏。画廊占位/other 是纯静态页，同理不算。
  */
 export const isSlideshowMedia = (mediaType: MediaType | undefined): boolean => mediaType === 'image';
 
 /**
  * 是否有「播放态」：音视频/流，以及幻灯片轮播的图集。
  *
- * 文档、画廊占位、other 都没有播放态 —— 底栏的播放键对它们点了没反应。
- * 与 {@link isPagedMedia} 的差别正好落在文档上：文档能翻页，但不能播放。
+ * 画廊占位、other 都没有播放态 —— 底栏的播放键对它们点了没反应。
+ * 与 {@link isPagedMedia} 的差别落在图集末项上：能播放，但翻不动了。
  */
 export const isPlayableMedia = (mediaType: MediaType | undefined): boolean =>
     mediaType === 'video' || mediaType === 'stream' || mediaType === 'audio' || isSlideshowMedia(mediaType);
 
-/** 是否为分页媒体（翻页而非快进）：图集与文档 */
+/** 是否为分页媒体（翻页而非快进）：只有图集 */
 export const isPagedMedia = (mediaType: MediaType | undefined): boolean =>
-    mediaType === 'image' || mediaType === 'document';
+    mediaType === 'image';
 
 /**
  * 当前条目的播放态是否真的能生效。

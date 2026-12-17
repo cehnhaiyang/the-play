@@ -59,7 +59,7 @@ const run = () => {
     const countUnits = (files) => {
         const counts = {
             all: 0, video: 0, stream: 0, audio: 0,
-            image: 0, gallery: 0, book: 0, document: 0,
+            image: 0, gallery: 0, book: 0,
         };
         const seen = new Set();
         for (const f of files) {

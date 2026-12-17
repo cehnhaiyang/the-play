@@ -10,11 +10,13 @@
  * - `audio`: 音频文件 (MP3, FLAC, WAV 等)
  * - `image`: 静态或动态图像资源 (JPG, PNG, GIF, WebP 等)
  * - `stream`: 在线直播流或切片流协议
- * - `document`: 文档类资源 (PDF, TXT, EPUB 等)
  * - `gallery`: 画廊 (.gallery 徽标文件，代表一本多页图集)
  * - `other`: 其它未分类的多媒体/二进制资源
+ *
+ * 没有 `document`：播放器不处理文档（PDF/TXT/MD…），那些后缀按 `other`
+ * 处理，库扫描与入列过滤会直接把它们丢掉。
  */
-export type MediaType = 'video' | 'audio' | 'image' | 'stream' | 'document' | 'gallery' | 'other';
+export type MediaType = 'video' | 'audio' | 'image' | 'stream' | 'gallery' | 'other';
 
 /**
  * 视频资源输入源类型

@@ -52,7 +52,6 @@ function contentTypeOf(filePath) {
         '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
         '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
         '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.bmp': 'image/bmp',
-        '.pdf': 'application/pdf',
     };
     return table[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
 }

@@ -23,7 +23,6 @@ import {
     classifyByExt,
     classifyResponse,
     deriveTitle,
-    isSniffExcluded,
     isSegmentCandidate,
     pathExtOf,
     pathnameOf,
@@ -579,17 +578,16 @@ const getItems = async (): Promise<SniffedMedia[]> => {
 /* ========================================================================== */
 
 /**
- * 请求 → 发起它的文档位置。
+ * 请求 → 发起它的页面地址。
  *
- * ⚠️ **Chrome 的 webRequest 不提供 Electron 那样的 `details.referrer`，
- * 也不提供 `documentUrl`** —— 这是拆分中最容易踩空的一处。它只给
- * `initiator`（发起方的 **origin**，如 `https://site.com`），
- * 而防盗链校验的往往是**完整页面地址**。
+ * ⚠️ **Chrome 的 webRequest 不提供 Electron 那样的 `details.referrer`** ——
+ * 这是拆分中最容易踩空的一处。它只给 `initiator`（发起方的 **origin**，
+ * 如 `https://site.com`），而防盗链校验的往往是**完整页面地址**。
  *
  * 所以这里记 `tabId` + `frameId`，再经 `chrome.webNavigation.getFrame`
- * 反查该 frame 的真实 URL（那才是 documentUrl）。
+ * 反查该 frame 的真实 URL。
  *
- * 用 `requestId` 关联的原因：分类发生在 onResponseStarted，而文档位置
+ * 用 `requestId` 关联的原因：分类发生在 onResponseStarted，而页面位置
  * 只有请求阶段能拿到。
  */
 const requestContext = new Map<string, { tabId: number; frameId: number; initiator: string }>();
@@ -679,7 +677,6 @@ const handleResponse = async (details: chrome.webRequest.OnResponseStartedDetail
     const classified = classifyResponse({
         url,
         contentType: header('content-type'),
-        documentUrl: pageUrl,
     });
     if (!classified) return;
 
@@ -745,9 +742,6 @@ const itemFromCandidate = (
 ): SniffedMedia | null => {
     const { url, hint } = candidate;
     if (!url) return null;
-    // 与网络层共用 isSniffExcluded 这一个判据：只拦网络层的话，在 ACG 站上
-    // 开着嗅探逛一圈，列表就被封面刷满
-    if (isSniffExcluded(url, pageUrl)) return null;
 
     const pathExt = pathExtOf(pathnameOf(url));
     /*
@@ -802,7 +796,6 @@ const DEFAULT_EXT_OF: Record<MediaType, string> = {
     video: 'mp4',
     audio: 'mp3',
     image: 'jpg',
-    document: 'txt',
     gallery: 'gallery',
     other: 'unknown',
 };

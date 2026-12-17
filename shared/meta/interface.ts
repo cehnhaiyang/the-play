@@ -42,7 +42,7 @@ export interface VideoFile {
     name: string;
     /** 资源载体类型 ('file' 本地文件或 'stream' 在线流) */
     type: VideoSourceType;
-    /** 媒体分类 ('video' | 'audio' | 'image' | 'stream' | 'document' | 'other') */
+    /** 媒体分类 ('video' | 'audio' | 'image' | 'stream' | 'gallery' | 'other') */
     mediaType: MediaType;
     /** 描述信息/附加说明 */
     description?: string;

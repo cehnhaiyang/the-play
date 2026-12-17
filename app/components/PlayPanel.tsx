@@ -3,7 +3,7 @@ import {
     Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Volume1, Maximize2, Minimize2,
     Repeat, Repeat1, Shuffle, CircleStop, Folder, FolderOpen, ChevronRight, ChevronDown, ChevronLeft,
     Library, ArrowLeft, Link, Music, Image as ImageIcon, Sparkles, HelpCircle,
-    Film, Tv, FileText, FileQuestion, X, PanelLeftClose, PanelLeftOpen, FastForward, Rewind,
+    Film, Tv, FileQuestion, X, PanelLeftClose, PanelLeftOpen, FastForward, Rewind,
     Radio, Archive, Search, ListMusic, Inbox, AlertTriangle, Keyboard, Upload,
     Loader2, Wand2, Images, BookOpen, Magnet, RefreshCw,
 } from 'lucide-react';
@@ -28,6 +28,7 @@ import {
     toPlayableUrl,
 } from '../../shared/core';
 import { generateStoryFromImages, toImageInput, AIBOOK_MAX_SOURCE_IMAGES, generateSpeech } from '../../shared/core/ai';
+import { acgTaskKeyOf, bindSaveFileSync, useAcgDownloads } from '../hooks/useAcg';
 
 interface PlayPanelProps {
     player: UsePlayReturn;
@@ -80,7 +81,6 @@ const MEDIA_TYPE_META: Record<MediaType, MediaTypeMeta> = {
     stream: { label: '流媒体', icon: Radio, accent: 'text-sky-400', hex: '#38bdf8', tone: 'sky' },
     audio: { label: '音频', icon: Music, accent: 'text-pink-400', hex: '#f472b6', tone: 'rose' },
     image: { label: '图片', icon: ImageIcon, accent: 'text-emerald-400', hex: '#34d399', tone: 'emerald' },
-    document: { label: '文档', icon: FileText, accent: 'text-cyan-400', hex: '#22d3ee', tone: 'cyan' },
     gallery: { label: '画廊', icon: Library, accent: 'text-amber-400', hex: '#fbbf24', tone: 'amber' },
     other: { label: '其它', icon: FileQuestion, accent: 'text-slate-400', hex: '#94a3b8', tone: 'slate' },
 };
@@ -299,134 +299,6 @@ const ProgressBar: React.FC<ProgressBarProps> = ({
                     style={{ left: `${progressPercent}%` }}
                 />
             </div>
-        </div>
-    );
-};
-
-// 文档/文本展示：大文件截断，PDF 不做文本转储
-const MAX_DOC_CHARS = 200_000;
-const DocumentDisplay: React.FC<{ file: VideoFile }> = ({ file }) => {
-    const isPdf = /\.pdf($|\?|#)/i.test(file.name) || /\.pdf($|\?|#)/i.test(file.url);
-    const [content, setContent] = useState<string>('');
-    const [loading, setLoading] = useState<boolean>(true);
-    const [truncated, setTruncated] = useState<boolean>(false);
-
-    useEffect(() => {
-        // PDF 的渲染分支只给一句「下载后查看」，正文一个字都不显示。此前照常
-        // 读文件/拉网络（大 PDF 会白读 20 万字符二进制）再丢掉，中途还亮一下
-        // 加载态。判据与下面的渲染分支同源，这里直接不进流程；
-        // 渲染侧同样把 PDF 分支排在最前，所以 loading 停在哪都无关紧要。
-        if (isPdf) return;
-        let cancelled = false;
-        setLoading(true);
-        setTruncated(false);
-
-        const loadContent = async () => {
-            try {
-                let text = '';
-                if (file.file) {
-                    if (file.file.size > 2 * 1024 * 1024) {
-                        // 大文件只读头部，避免几百 MB 日志一次读进内存卡死渲染进程
-                        text = await file.file.slice(0, MAX_DOC_CHARS).text();
-                        if (!cancelled) {
-                            setContent(text);
-                            setTruncated(true);
-                            setLoading(false);
-                        }
-                        return;
-                    }
-                    text = await file.file.text();
-                } else if (file.url) {
-                    const res = await fetch(file.url);
-                    const reader = res.body?.getReader();
-                    // 流式读取 + 上限截断，避免超大日志卡死渲染
-                    if (reader) {
-                        const decoder = new TextDecoder();
-                        let acc = '';
-                        for (; ;) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            acc += decoder.decode(value, { stream: true });
-                            if (acc.length >= MAX_DOC_CHARS) {
-                                acc = acc.slice(0, MAX_DOC_CHARS);
-                                try { await reader.cancel(); } catch { /* ignore */ }
-                                if (!cancelled) {
-                                    setContent(acc);
-                                    setTruncated(true);
-                                    setLoading(false);
-                                }
-                                return;
-                            }
-                        }
-                        text = acc;
-                    } else {
-                        text = (await res.text()).slice(0, MAX_DOC_CHARS + 1);
-                    }
-                }
-                if (!cancelled) {
-                    if (text.length > MAX_DOC_CHARS) {
-                        setContent(text.slice(0, MAX_DOC_CHARS));
-                        setTruncated(true);
-                    } else {
-                        setContent(text);
-                    }
-                    setLoading(false);
-                }
-            } catch (_err) {
-                if (!cancelled) {
-                    setContent('无法读取文档内容或网络请求受限');
-                    setLoading(false);
-                }
-            }
-        };
-
-        loadContent();
-        return () => {
-            cancelled = true;
-        };
-        // 依赖只列真正读取的两个源字段，不整个 file 对象：playlist 每次变化都会
-        // 重建条目，拿对象当依赖会让「读了一半的文档」因为别处的无关写入
-        // （朗读语音回写、分组名补齐）重新拉一遍并跳回「读取文档中...」
-    }, [file.file, file.url]);
-
-    // PDF 分支必须排在 loading 之前：上面那个 effect 对 PDF 直接返回，永远不会
-    // 把 loading 置回 false，先判 loading 就会卡在「读取文档中...」转圈。
-    if (isPdf) {
-        return (
-            <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3 p-8 text-center">
-                <FileText className="w-10 h-10 text-cyan-400" />
-                <p className="text-sm font-semibold text-white">{file.name}</p>
-                <p className="text-xs text-slate-500">PDF 不在播放器内预览，请下载后查看</p>
-                {file.url && (
-                    <a href={file.url} download={file.name} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold transition">
-                        下载 PDF
-                    </a>
-                )}
-            </div>
-        );
-    }
-
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center h-full text-slate-400 gap-2">
-                <div className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-                <span className="text-sm">读取文档中...</span>
-            </div>
-        );
-    }
-
-    return (
-        <div className="w-full h-full overflow-y-auto p-6 max-w-4xl mx-auto text-slate-200">
-            <div className="mb-4 pb-3 border-b border-white/10 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-emerald-400" />
-                    <span className="text-sm font-semibold text-white">{file.name}</span>
-                </div>
-                <span className="text-xs text-slate-500 font-mono">{content.length} 字符{truncated ? '（已截断前 20 万字）' : ''}</span>
-            </div>
-            <pre className="font-mono text-sm leading-relaxed whitespace-pre-wrap break-words bg-slate-900/60 p-4 rounded-xl border border-white/5 select-text">
-                {content}
-            </pre>
         </div>
     );
 };
@@ -722,7 +594,7 @@ interface ShortcutsModalProps {
     onClose: () => void;
 }
 
-/** 快捷键分组：分页媒体（图集/文档/绘本）下方向键为翻页而非快进，单独成组避免误解 */
+/** 快捷键分组：分页媒体（图集/绘本）下方向键为翻页而非快进，单独成组避免误解 */
 const SHORTCUT_GROUPS: { title: string; items: { label: string; keys: string[] }[] }[] = [
     {
         title: '播放控制',
@@ -746,12 +618,12 @@ const SHORTCUT_GROUPS: { title: string; items: { label: string; keys: string[] }
     },
 ];
 
-/** 图集 / 文档 / 绘本下，方向键与 J L P N 全部改为翻页 */
+/** 图集 / 绘本下，方向键与 J L P N 全部改为翻页 */
 const PAGED_SHORTCUTS: { label: string; keys: string[] }[] = [
     { label: '上一页', keys: ['P', '←'] },
     { label: '下一页', keys: ['N', '→'] },
-    // 文档是静态页，没有播放态，Space/K 在文档上不生效（由 togglePlay 的返回值回答）
-    { label: '播放 / 暂停轮播（文档除外）', keys: ['Space', 'K'] },
+    // 静态页在末项时没有播放态，Space/K 由 togglePlay 的返回值决定弹不弹提示
+    { label: '播放 / 暂停轮播', keys: ['Space', 'K'] },
 ];
 
 const KeyCap: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -823,7 +695,7 @@ const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose }) => {
                 {/* 分页媒体的按键映射与视频不同，单独说明 */}
                 <div className="px-6 pb-2">
                     <h4 className="text-[11px] font-bold text-emerald-300/90 tracking-wide mb-2">
-                        图集 / 文档 / 绘本模式
+                        图集 / 绘本模式
                     </h4>
                     <div className="space-y-1.5 bg-slate-950/50 p-3 rounded-xl border border-white/5">
                         {PAGED_SHORTCUTS.map((item) => (
@@ -1761,8 +1633,40 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
      */
     const acgRunRef = useRef(0);
 
+    /**
+     * 后台落盘任务（图集 / 视频 / 音声共用一套任务表）。
+     *
+     * 抓取必须落盘：播放列表是磁盘目录的镜像，只推流不留文件，下次刷新
+     * （或重启）这部作品就整批消失 —— 用户看到的就是"抓了但没存下来"。
+     */
+    const downloads = useAcgDownloads();
+
+    /**
+     * 已开始落盘的图集作品：页面落盘完成时把播放列表里那一页换成 `file://`。
+     *
+     * 订阅按任务键绑（与主进程同口径），所以要存下来给下面的 effect 用；
+     * 只对图集有意义 —— `saveMedia` 没有单页事件，媒体落盘只在任务完成时可见。
+     */
+    const [acgSaveTargets, setAcgSaveTargets] = useState<{ gid: string; taskKey: string }[]>([]);
+    useEffect(() => {
+        if (acgSaveTargets.length === 0) return;
+        const offs = acgSaveTargets.map(({ gid, taskKey }) => bindSaveFileSync(taskKey, (file) => {
+            methods.mergeOrderedStreams(
+                [{ url: file.localUrl, title: file.title || `P${file.page}`, page: file.page }],
+                gid,
+            );
+        }));
+        return () => { for (const off of offs) off(); };
+    }, [acgSaveTargets, methods]);
+
+    /** 侧栏要显示的落盘进度：进行中与失败的，完成的不再占位置 */
+    const acgSaveLines = useMemo(
+        () => downloads.tasks.filter((t) => t.status === 'saving' || t.status === 'error').slice(0, 2),
+        [downloads.tasks],
+    );
+
     // 播放列表分类过滤
-    const [playlistFilter, setPlaylistFilter] = useState<'all' | 'video' | 'stream' | 'audio' | 'image' | 'gallery' | 'book' | 'document'>('all');
+    const [playlistFilter, setPlaylistFilter] = useState<'all' | 'video' | 'stream' | 'audio' | 'image' | 'gallery' | 'book'>('all');
     const [listQuery, setListQuery] = useState('');
     // 缺省全展开，只记手动收起的节点
     const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
@@ -2033,8 +1937,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
     // 单击延迟 260ms，双击取消单击，避免双击快进连带暂停
     const clickTimerRef = useRef<number | null>(null);
 
-    // 画面单击/双击：文档分支放行（选词/滚动不误触），按钮等冒泡忽略；
-    // 图集/文档按区域翻页，视频左退/右进/中全屏
+    // 画面单击/双击：按钮等冒泡忽略；
+    // 图集按区域翻页，视频左退/右进/中全屏
     const pagedKind = isPagedMedia(currentFile?.mediaType);
     // AI 绘本只按分组判定：同书版式一致，避免缺文案页突然退回普通图片视图
     const storyPages = useMemo(
@@ -2044,12 +1948,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
         [playlist.files, currentFile?.groupType, currentFile?.groupId]
     );
     const isStoryPage = !!currentFile && storyPages.length > 0;
-    // 是否有播放态：文档/静态页没有，已在末项的幻灯片也没有（轮播无从继续）
+    // 是否有播放态：静态页没有，已在末项的幻灯片也没有（轮播无从继续）
     const playable = canPlayback(currentFile?.mediaType, playlist.currentIndex, playlist.files.length);
     const handleVideoAreaClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         const target = e.target as HTMLElement;
-        if (target.closest?.('button, a, input, textarea, select, pre')) return;
-        if (currentFile?.mediaType === 'document') return;
+        if (target.closest?.('button, a, input, textarea, select')) return;
         // 绘本正文可选中的阅读内容，划词不触发暂停
         if (target.closest?.('[data-text-select]')) return;
         const rect = e.currentTarget.getBoundingClientRect();
@@ -2087,19 +1990,19 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
             clickTimerRef.current = window.setTimeout(() => {
                 clickTimerRef.current = null;
                 // 由 togglePlay 自己回答「这次是否真的改变了播放态」：
-                // 静态占位页与文档没有播放态，它返回 false，此时不弹提示，
+                // 静态占位页没有播放态，它返回 false，此时不弹提示，
                 // 避免出现「提示正在播放但画面毫无变化」。
                 if (!methods.togglePlay()) return;
                 showFeedback(wasPlaying ? '已暂停' : '播放中', wasPlaying ? 'pause' : 'play');
             }, 260);
         }
-    }, [currentFile?.mediaType, handleSeekDelta, handleToggleFullscreen, methods, pagedKind, showFeedback, state.isPlaying]);
+    }, [handleSeekDelta, handleToggleFullscreen, methods, pagedKind, showFeedback, state.isPlaying]);
 
     useEffect(() => () => {
         if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
     }, []);
 
-    // 免下载抓取网络作品直推播放器
+    // 抓取网络作品：边放边存 —— 推流立刻能看，同时把整部作品落到资源目录
     const handleFetchAcg = async () => {
         const target = acgInput.trim();
         if (!target) return;
@@ -2138,30 +2041,81 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
             setAcgInput('');
             setAcgStatus(null);
 
+            if (resolved.kind !== 'image') {
+                // 视频/音声：推流的同时把文件存下来（HLS 走 ffmpeg，整文件直链直存）
+                void downloads.actions.startSaveMedia({
+                    gid: probe.gid,
+                    site: probe.site,
+                    title: probe.title,
+                    prefix: probe.prefix,
+                    sourceUrl: probe.firstPageUrl,
+                    items: resolved.streams.map((s) => ({
+                        url: s.url,
+                        title: s.title,
+                        mediaType: s.mediaType,
+                    })),
+                });
+                return;
+            }
+
+            // 图集：先补齐整本，再一次性建落盘任务（页数决定任务量，边抓边存会
+            // 在任务表里来回改总数，进度条跳着走）
+            const gid = probe.gid;
+            const taskKey = acgTaskKeyOf(gid, probe.prefix, probe.site);
+            const total = resolved.totalPages || 0;
+            const firstItem = probe.firstImgUrl
+                ? [{ page: 1, url: probe.firstImgUrl, title: `${probe.title} - P01/${total || 1}` }]
+                : [];
+            /** 建任务并把这一本登记到「页落盘后替换 URL」的订阅表 */
+            const saveGallery = (items: { page: number; url: string; title?: string }[]) => {
+                if (items.length === 0) return;
+                if (taskKey) {
+                    setAcgSaveTargets((prev) => (prev.some((t) => t.gid === gid) ? prev : [...prev, { gid, taskKey }]));
+                }
+                void downloads.actions.startSave({
+                    gid,
+                    site: probe.site,
+                    title: probe.title,
+                    prefix: probe.prefix,
+                    sourceUrl: probe.firstPageUrl,
+                    totalPages: total,
+                    items,
+                });
+            };
+
+            if (total <= 1 || !electronAPI.gallery.fetchPages) {
+                // 单页图集（或桥缺这一环）：已经把首屏推上去了，存这一页即可
+                saveGallery(firstItem);
+                return;
+            }
+
             // 图集后续页异步续抓：按页码归位。这批页是「迟到」的，走 appendStreams
             // 追加到列表末尾会坏两件事：期间推了别的作品时，读 P1 按 N 会走进那部作品；
             // 主进程回包的顺序也不保证递增，而侧栏文件树是按页码排的 —— 线性顺序与
             // 树里看到的顺序就此分叉。mergeOrderedStreams 按 groupId + page 插回原位，
             // 同页旧条目连同它的 blob URL 一并顶掉（与画廊面板的失败页重试同一套机制）。
-            if (resolved.kind === 'image' && resolved.totalPages > 1 && electronAPI.gallery.fetchPages) {
-                fetchAcgRemainingPages(electronAPI.gallery.fetchPages, probe, 'playpanel').then(({ runId, pages }) => {
-                    if (!runId || pages.length === 0) return;
-                    const groupId = `acg:${probe.gid}`;
-                    methods.mergeOrderedStreams(pages.map((p) => ({
-                        url: p.url,
-                        name: p.title,
-                        title: p.title,
-                        mediaType: 'image' as const,
-                        groupId,
-                        groupName: probe.title,
-                        groupType: 'gallery' as const,
-                        page: p.page,
-                    })), groupId);
-                }).catch((e: any) => {
-                    // 后台续页失败只记日志，不打断首屏
-                    console.warn(`ACG ${probe.gid} 后续页抓取失败:`, e?.message || e);
-                });
-            }
+            fetchAcgRemainingPages(electronAPI.gallery.fetchPages, probe, 'playpanel').then(({ runId, pages }) => {
+                if (!runId || pages.length === 0) return;
+                methods.mergeOrderedStreams(pages.map((p) => ({
+                    url: p.url,
+                    name: p.title,
+                    title: p.title,
+                    mediaType: 'image' as const,
+                    groupId: `acg:${gid}`,
+                    groupName: probe.title,
+                    groupType: 'gallery' as const,
+                    page: p.page,
+                })), gid);
+                // 补齐的页一起落盘：首屏那页 + 其余所有页
+                saveGallery([
+                    ...firstItem,
+                    ...pages.map((p) => ({ page: p.page, url: p.url, title: p.title })),
+                ]);
+            }).catch((e: any) => {
+                // 后台续页失败只记日志，不打断首屏；首屏那页仍然落盘
+                console.warn(`ACG ${gid} 后续页抓取失败:`, e?.message || e);
+                saveGallery(firstItem);
+            });
         } catch (err: any) {
             // 已取消的那一轮连错误都不该留下：重新打开弹窗会看到上一轮的红字
             if (run !== acgRunRef.current) return;
@@ -2248,13 +2202,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
             }
             const { methods: m, handleSeekDelta: seekDelta, handleToggleFullscreen: toggleFs, showFeedback: feedback } = shortcutsRef.current;
             const { isPlaying, isMuted, volume } = playStateRef.current;
-            // 与画面单击、底栏按钮同源判定：这里再写一遍 image/document 就是同一事实存两处
+            // 与画面单击、底栏按钮同源判定：这里再写一遍 image 就是同一事实存两处
             const isPaged = isPagedMedia(mediaKindRef.current);
 
             switch (e.code) {
                 case 'Space':
                     e.preventDefault();
-                    // 无播放态的媒体（文档/静态页）不弹提示：否则会「提示播放中」而画面不动
+                    // 无播放态的媒体（静态页）不弹提示：否则会「提示播放中」而画面不动
                     if (m.togglePlay()) feedback(isPlaying ? '已暂停' : '播放中');
                     break;
                 case 'ArrowLeft':
@@ -2356,7 +2310,6 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
         // 图片只算**散图**。画廊/绘本的每一页 mediaType 也是 image，但那是资源内部的
         // 分页，不是独立图片资源 —— 放进来会让"图片"分类里塞满整本画廊的所有页。
         else if (playlistFilter === 'image') typeOk = file.mediaType === 'image' && !isGroupedFile(file);
-        else if (playlistFilter === 'document') typeOk = file.mediaType === 'document';
         else if (playlistFilter === 'gallery') typeOk = file.mediaType === 'gallery' || file.groupType === 'gallery';
         else if (playlistFilter === 'book') typeOk = isBookFile(file);
         if (!typeOk) return false;
@@ -2476,7 +2429,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
     const filterCounts = useMemo(() => {
         const counts = {
             all: 0, video: 0, stream: 0, audio: 0,
-            image: 0, gallery: 0, book: 0, document: 0,
+            image: 0, gallery: 0, book: 0,
         };
         const seenGroups = new Set<string>();
         for (const f of playlist.files) {
@@ -2494,7 +2447,6 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
             else if (f.mediaType === 'stream') counts.stream += 1;
             else if (f.mediaType === 'audio') counts.audio += 1;
             else if (f.mediaType === 'image') counts.image += 1;
-            else if (f.mediaType === 'document') counts.document += 1;
             // 孤立徽标（mediaType=gallery 但没有 groupId）仍算一个画廊
             if (f.mediaType === 'gallery') counts.gallery += 1;
         }
@@ -2647,7 +2599,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                         )}
                     </div>
 
-                    {/* 分类过滤：8 个标签固定 4 列两行。角标显示各分类条目数，
+                    {/* 分类过滤：4 列排两行（第二行三格）。角标显示各分类条目数，
                         没有内容的分类直接置灰，省得点进去看空列表。 */}
                     <div className="grid grid-cols-4 gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
                         {(
@@ -2659,7 +2611,6 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                                 { key: 'image', label: '图片' },
                                 { key: 'gallery', label: '画廊' },
                                 { key: 'book', label: '绘本' },
-                                { key: 'document', label: '文档' },
                             ] as const
                         ).map((tab) => {
                             const count = filterCounts[tab.key];
@@ -2703,7 +2654,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                         <button
                             onClick={() => setShowAcgModal(true)}
                             className="flex-1 flex items-center justify-center gap-1.5 py-1.5 bg-rose-600/15 hover:bg-rose-600/25 text-rose-300 border border-rose-500/25 rounded-lg transition text-[11px] font-medium"
-                            title="抓取网络作品 / ACG（免下载直推到播放器）"
+                            title="抓取网络作品 / ACG（边放边存到本地资源目录）"
                         >
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>抓取</span>
@@ -2736,6 +2687,35 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                 {statusText && (
                     <div className="mx-3.5 mt-2.5 px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] leading-4 text-amber-200/90 break-all">
                         {statusText}
+                    </div>
+                )}
+
+                {/* 抓取落盘进度：不显示的话，「抓取」看起来仍然只是"推到列表"，
+                    用户没有别的途径知道文件正在写进资源目录 */}
+                {acgSaveLines.length > 0 && (
+                    <div className="mx-3.5 mt-2.5 space-y-1">
+                        {acgSaveLines.map((task) => (
+                            <div
+                                key={task.gid}
+                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] leading-4 ${task.status === 'error'
+                                    ? 'bg-rose-500/10 border-rose-500/20 text-rose-200/90'
+                                    : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-200/90'
+                                    }`}
+                                title={task.outDir || task.message}
+                            >
+                                <span className="flex items-center gap-1.5">
+                                    {task.status === 'saving' && (
+                                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                    )}
+                                    <span className="truncate">{task.title}</span>
+                                </span>
+                                <span className="block text-[10px] opacity-80 truncate">
+                                    {task.status === 'error'
+                                        ? (task.message || '保存失败')
+                                        : `保存中 ${task.percent}%（${task.doneFiles}/${task.totalFiles}）`}
+                                </span>
+                            </div>
+                        ))}
                     </div>
                 )}
 
@@ -2901,7 +2881,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
 
                 {/* 媒体展示与播放主视口。
                     底栏是覆盖式渐变浮层，高度实测约 109px：视频有黑边挡着无所谓，
-                    但图片/文档是「内容本身」，底边会被实打实盖住（实测遮挡 100px，
+                    但图片是「内容本身」，底边会被实打实盖住（实测遮挡 100px，
                     长图最后一行看不全）。因此这两类在控制条可见时预留出底栏高度，
                     控制条自动隐藏（幻灯片播放中）时再让出空间，长图不被永久压小。
                     绘本阅读器同理：右栏底部的「朗读故事」按钮被盖住就点不到了。 */}
@@ -3015,8 +2995,6 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                                     <p className="text-[11px] text-slate-600 mt-2">点击画面或按空格切换播放</p>
                                 </div>
                             </div>
-                        ) : currentFile.mediaType === 'document' ? (
-                            <DocumentDisplay file={currentFile} />
                         ) : currentFile.mediaType === 'gallery' ? (
                             <div className="flex flex-col items-center justify-center p-8 text-center text-slate-400 gap-4">
                                 <Library className="w-12 h-12 text-amber-500/70" />
@@ -3075,7 +3053,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                                 {(
                                     [
                                         { key: 'url', icon: Link, label: '网络流', hint: 'HTTP / HLS 直链', tone: 'slate', onClick: () => setShowUrlModal(true) },
-                                        { key: 'acg', icon: Sparkles, label: '抓取作品', hint: '免下载直推', tone: 'rose', onClick: () => setShowAcgModal(true) },
+                                        { key: 'acg', icon: Sparkles, label: '抓取作品', hint: '抓取并保存到本地', tone: 'rose', onClick: () => setShowAcgModal(true) },
                                         { key: 'book', icon: Archive, label: 'AI 绘本', hint: '读图成书', tone: 'teal', onClick: () => setShowGenerator(true) },
                                     ] as const
                                 ).map(({ key, icon: Icon, label, hint, tone, onClick }) => {
@@ -3264,7 +3242,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                         </div>
 
                         {/* 中栏：上一个 / 快退10s / 播放 / 快进10s / 下一个
-                            （图集/文档走顺序翻页，不受 Random 影响；时间轴跳转对分页媒体无意义，故隐藏） */}
+                            （图集走顺序翻页，不受 Random 影响；时间轴跳转对分页媒体无意义，故隐藏） */}
                         <div className="flex items-center gap-1 sm:gap-2 justify-self-center">
                             <IconButton
                                 label={pagedKind ? '上一页 (P / ←)' : '上一个 (P)'}
@@ -3282,7 +3260,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                             )}
 
                             {/* 主播放键：尺寸最大、实心强调色，是全条唯一的「重点」。
-                                文档/静态页没有播放态，置灰并说明原因，好过点了毫无反应。 */}
+                                静态页没有播放态，置灰并说明原因，好过点了毫无反应。 */}
                             <button
                                 onClick={methods.togglePlay}
                                 disabled={!playable}
@@ -3353,7 +3331,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                             </div>
 
                             {/* 画面比例：显示中文标签，英文枚举继续留在 title 里备查。
-                                只对真正有画面的视频/流媒体有意义——图片与文档恒为
+                                只对真正有画面的视频/流媒体有意义——图片恒为
                                 contain，音频连 video 元素都是隐藏的，改了看不出任何变化。 */}
                             {(currentFile?.mediaType === 'video' || currentFile?.mediaType === 'stream') && (
                                 <button
@@ -3464,7 +3442,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                 </div>
             </Modal>
 
-            {/* 抓取网络作品 / ACG 直推模态框 */}
+            {/* 抓取网络作品 / ACG：推流 + 落盘模态框 */}
             <Modal
                 open={showAcgModal}
                 onClose={closeAcgModal}
@@ -3513,7 +3491,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({ player, isVisible, onOpenG
                             disabled={isAcgLoading}
                             className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-rose-500 font-mono disabled:opacity-60 transition"
                         />
-                        <p className="text-[11px] text-slate-500 mt-1.5">支持 ACG 漫画/动图/动画/音声与 E-Hentai 图集，按链接域名自动识别站点，免下载直接推送到播放器</p>
+                        <p className="text-[11px] text-slate-500 mt-1.5">支持 ACG 漫画/动图/动画/音声与 E-Hentai 图集，按链接域名自动识别站点：一边推送到播放器，一边把整部作品存进资源目录（进度见左侧播放列表上方）</p>
                     </div>
 
                     {acgStatus && (

@@ -76,12 +76,10 @@ export const MEDIA_EXTENSIONS: Record<string, MediaType> = {
     'avif': 'image',
 
     // Document / Markdown / Text
-    'md': 'document',
-    'markdown': 'document',
-    'txt': 'document',
-    'log': 'document',
-    'pdf': 'document',
-    'json': 'document',
+    // 刻意留空：播放器不处理文档（pdf/txt/md/log/json 等没有可播的画面），
+    // 这些后缀不查表 → 落到下面的兜底关键字 → 全都没有 → `other`，
+    // 再由库扫描（buildLibraryFiles 丢 other）与入列过滤直接忽略。
+    // 真要支持文档阅读，加回后缀只是第一步：类型、渲染分支、翻页语义都得一起回来。
 
     // Custom AI Book（AI 绘本归档：JSON，内含分页图片 + 文案）
     // 导入时由 PlayPanel 的 importFilesSmart 识别并解包成组；
@@ -177,12 +175,8 @@ export const getMediaType = (name: string, mimeType?: string, url?: string): Med
         if (mimeType.startsWith('video/')) return 'video';
         if (mimeType.startsWith('audio/')) return 'audio';
         if (mimeType.startsWith('image/')) return 'image';
-        if (mimeType.startsWith('text/')
-            || mimeType === 'text/markdown'
-            || mimeType === 'application/pdf'
-            || mimeType === 'application/json') {
-            return 'document';
-        }
+        // text/* 、application/pdf 、application/json 一律不认：它们没有画面可播，
+        // 归到 other 后会被库扫描与入列过滤挡掉（见 MEDIA_EXTENSIONS 里的说明）。
     }
 
     // 名字里的后缀优先；它不认识时（或压根没有）才回落到地址
@@ -198,7 +192,6 @@ export const getMediaType = (name: string, mimeType?: string, url?: string): Med
     if (['.webp', '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.svg', '.avif'].some((s) => lowerBoth.includes(s))) return 'image';
     if (['.mp3', '.wav', '.aac', '.flac', '.ogg', '.m4a', '.opus'].some((s) => lowerBoth.includes(s))) return 'audio';
     if (['.mp4', '.mkv', '.webm', '.avi', '.mov', '.wmv', '.flv'].some((s) => lowerBoth.includes(s))) return 'video';
-    if (['.md', '.markdown', '.txt', '.log', '.pdf', '.json'].some((s) => lowerBoth.includes(s))) return 'document';
 
     return 'other';
 };

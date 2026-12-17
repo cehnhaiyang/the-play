@@ -295,9 +295,8 @@ const run = () => {
 
   check('isSlideshowMedia: 只有图集是幻灯片', () => {
     assert.strictEqual(constMod.isSlideshowMedia('image'), true);
-    // 文档能翻页但没有播放态：算进来会让它一打开就进播放态却永不翻页，
-    // 而控制条因「正在播放」自动隐藏，用户面对静止文档找不到控制条
-    assert.strictEqual(constMod.isSlideshowMedia('document'), false);
+    // 只有图集能滑：别的类型算进来会让它一打开就进播放态却永不翻页，
+    // 而控制条因「正在播放」自动隐藏
     assert.strictEqual(constMod.isSlideshowMedia('video'), false);
     assert.strictEqual(constMod.isSlideshowMedia('audio'), false);
     assert.strictEqual(constMod.isSlideshowMedia('gallery'), false);
@@ -305,43 +304,39 @@ const run = () => {
     assert.strictEqual(constMod.isSlideshowMedia(undefined), false);
   });
 
-  check('isPlayableMedia: 与 isSlideshowMedia 的差别正好落在文档上', () => {
+  check('isPlayableMedia: 音视频/流 + 幻灯片', () => {
     assert.strictEqual(constMod.isPlayableMedia('video'), true);
     assert.strictEqual(constMod.isPlayableMedia('stream'), true);
     assert.strictEqual(constMod.isPlayableMedia('audio'), true);
     assert.strictEqual(constMod.isPlayableMedia('image'), true);
-    assert.strictEqual(constMod.isPlayableMedia('document'), false);
     assert.strictEqual(constMod.isPlayableMedia('gallery'), false);
     assert.strictEqual(constMod.isPlayableMedia('other'), false);
     assert.strictEqual(constMod.isPlayableMedia(undefined), false);
   });
 
-  check('isPagedMedia: 图集与文档都要翻页', () => {
+  check('isPagedMedia: 只有图集要翻页', () => {
     assert.strictEqual(constMod.isPagedMedia('image'), true);
-    assert.strictEqual(constMod.isPagedMedia('document'), true);
     assert.strictEqual(constMod.isPagedMedia('video'), false);
     assert.strictEqual(constMod.isPagedMedia('stream'), false);
     assert.strictEqual(constMod.isPagedMedia('audio'), false);
     assert.strictEqual(constMod.isPagedMedia(undefined), false);
   });
 
-  check('播放态三谓词互不矛盾（文档可翻页但不可播放）', () => {
-    const types = ['video', 'stream', 'audio', 'image', 'document', 'gallery', 'other'];
+  check('播放态三谓词互不矛盾', () => {
+    const types = ['video', 'stream', 'audio', 'image', 'gallery', 'other'];
     for (const t of types) {
       const playable = constMod.isPlayableMedia(t);
       const slideshow = constMod.isSlideshowMedia(t);
       const paged = constMod.isPagedMedia(t);
       // 幻灯片必然是「可播放」的子集：播放态即自动轮播开关
       assert.ok(!slideshow || playable, `${t}: 幻灯片型媒体必须可播放`);
-      // 可播放的非音视频类型只可能是幻灯片（图集）
-      assert.ok(!(playable && paged && t !== 'image') || slideshow, `${t}: 可播放的分页媒体只能是图集`);
+      // 分页即图集，而图集可播放；文档类型已整体移除，不再有"能翻页不能播"的类型
+      assert.ok(!paged || playable, `${t}: 分页媒体必须可播放`);
     }
-    // 文档是唯一「能翻页但不能播放」的类型，这条差异是刻意的
-    assert.strictEqual(constMod.isPagedMedia('document') && !constMod.isPlayableMedia('document'), true);
   });
 
   check('canPlayback: 无播放态的媒体一律不可播放', () => {
-    for (const t of ['document', 'gallery', 'other', undefined]) {
+    for (const t of ['gallery', 'other', undefined]) {
       assert.strictEqual(constMod.canPlayback(t, 0, 10), false, `${t} 不该有播放态`);
     }
     // 音视频与流不受位置影响：末项照样能播（单曲循环 / 播完即停都要靠它）
@@ -363,7 +358,7 @@ const run = () => {
   });
 
   check('canPlayback 与 isPlayableMedia 只在「末项幻灯片」上分叉', () => {
-    const types = ['video', 'stream', 'audio', 'image', 'document', 'gallery', 'other'];
+    const types = ['video', 'stream', 'audio', 'image', 'gallery', 'other'];
     for (const t of types) {
       // 非末项位置：两者必须一致，否则播放键的置灰与动作的返回值会打架
       assert.strictEqual(

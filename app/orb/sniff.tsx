@@ -420,7 +420,7 @@ const SniffOrb = () => {
      *
      * ## 判据
      *
-     * `isPlayableMedia` 挡掉文档、画廊占位、other —— 它们进播放列表只会是
+     * `isPlayableMedia` 挡掉画廊占位、other —— 它们进播放列表只会是
      * 一条点了没反应的条目。判据与主窗口入列时用的是同一份（`shared/core`），
      * 这里先挡一道只是为了让提示说得出原因，不是第二套真值。
      *
@@ -435,7 +435,7 @@ const SniffOrb = () => {
         setError('');
         const playable = items.filter((item) => isPlayableMedia(item.type as MediaType));
         if (playable.length === 0) {
-            setError('这些条目不是可播放的媒体（文档或未知类型），无法推送到播放器。');
+            setError('这些条目不是可播放的媒体（不是音视频/图片，或类型未知），无法推送到播放器。');
             return;
         }
         const payload: PlayMediaItem[] = playable.map((item) => ({

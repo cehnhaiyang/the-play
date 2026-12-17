@@ -490,7 +490,7 @@ const SniffOrb = () => {
                 onClick={() => void scan()}
                 disabled={pendingOps > 0}
                 title="扫描全部标签页的 DOM / Performance / 播放器全局对象与源码"
-                className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-300 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-40"
+                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-700 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-40"
             >
                 嗅探
             </button>
@@ -499,8 +499,8 @@ const SniffOrb = () => {
                 onClick={() => void toggle()}
                 disabled={pendingOps > 0}
                 className={`shrink-0 rounded-lg px-2 py-1 text-[10px] font-bold transition ${enabled
-                    ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-                    : 'bg-white/[0.06] text-slate-400 hover:bg-white/[0.12] hover:text-slate-200'
+                    ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20'
+                    : 'bg-slate-900/[0.06] text-slate-600 hover:bg-slate-900/[0.12] hover:text-slate-800'
                     } disabled:opacity-40`}
             >
                 {enabled ? '● 持续' : '○ 已停止'}
@@ -523,7 +523,7 @@ const SniffOrb = () => {
             toolbar={toolbar}
         >
             {!connected && (
-                <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[10px] leading-relaxed text-amber-300">
+                <div className="shrink-0 border-b border-amber-600/30 bg-amber-500/10 px-3 py-1.5 text-[10px] leading-relaxed text-amber-700">
                     没有连上浏览器插件。请确认：① 浏览器已打开；② 扩展已加载；
                     ③ 已跑过 <code className="font-mono">npm run host:install</code> 并重启过浏览器。
                 </div>
@@ -536,7 +536,7 @@ const SniffOrb = () => {
               上下两行几乎一样的话 —— 那会让人以为出了两个问题。
             */}
             {error && connected && (
-                <div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[10px] leading-relaxed text-rose-300">
+                <div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[10px] leading-relaxed text-rose-700">
                     {error}
                 </div>
             )}
@@ -554,14 +554,14 @@ const SniffOrb = () => {
               标签页" —— 实测过一次，用户的原话是"我根本没看到怎么切换"。
             */}
             {connected && (
-                <div className="scrollbar-hide flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.07] px-2 py-1.5">
+                <div className="scrollbar-hide flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-900/[0.07] px-2 py-1.5">
                     <button
                         type="button"
                         onClick={() => setActiveTabId(null)}
                         title="显示全部标签页嗅到的资源"
                         className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] transition ${activeTabId === null
-                            ? 'bg-sky-500/25 text-sky-200'
-                            : 'text-slate-500 hover:bg-white/[0.06] hover:text-slate-300'
+                            ? 'bg-sky-500/15 text-sky-700'
+                            : 'text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-700'
                             }`}
                     >
                         全部 {items.length}
@@ -576,7 +576,7 @@ const SniffOrb = () => {
                          * 得出"标签页切换坏了"这一个（错的）结论。
                          */
                         <span
-                            className="shrink-0 truncate px-1 text-[10px] text-amber-400/90"
+                            className="shrink-0 truncate px-1 text-[10px] text-amber-600/90"
                             title={tabsError || '浏览器里没有可嗅探的标签页（只列 http/https 页面）'}
                         >
                             {tabsError ? `标签栏不可用：${tabsError}` : '没有可嗅探的标签页'}
@@ -595,27 +595,27 @@ const SniffOrb = () => {
                              */
                             <span
                                 key={tab.id}
-                                className={`group/tab flex shrink-0 items-center rounded ${selected ? 'bg-sky-500/25' : 'hover:bg-white/[0.06]'
+                                className={`group/tab flex shrink-0 items-center rounded ${selected ? 'bg-sky-500/15' : 'hover:bg-slate-900/[0.06]'
                                     }`}
                             >
                                 <button
                                     type="button"
                                     onClick={() => setActiveTabId(tab.id)}
                                     title={`${tab.url}\n${count} 条资源`}
-                                    className={`max-w-[140px] truncate py-0.5 pl-1.5 text-[10px] transition ${selected ? 'text-sky-200' : 'text-slate-500 hover:text-slate-300'
+                                    className={`max-w-[140px] truncate py-0.5 pl-1.5 text-[10px] transition ${selected ? 'text-sky-700' : 'text-slate-500 hover:text-slate-700'
                                         }`}
                                 >
                                     {/* 活动标签页点一个圆点标出来：标题可能一样，位置不会 */}
-                                    {tab.active && <span className="mr-1 text-emerald-400">•</span>}
+                                    {tab.active && <span className="mr-1 text-emerald-600">•</span>}
                                     {tabLabel(tab)}
-                                    {count > 0 && <span className="ml-1 font-mono text-[9px] text-slate-600">{count}</span>}
+                                    {count > 0 && <span className="ml-1 font-mono text-[9px] text-slate-400">{count}</span>}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => void closeTab(tab.id)}
                                     title="关闭这个浏览器标签页"
                                     aria-label={`关闭 ${tabLabel(tab)}`}
-                                    className="shrink-0 py-0.5 pr-1.5 pl-0.5 text-[10px] text-slate-600 transition hover:text-rose-300"
+                                    className="shrink-0 py-0.5 pr-1.5 pl-0.5 text-[10px] text-slate-400 transition hover:text-rose-700"
                                 >
                                     ×
                                 </button>
@@ -627,15 +627,15 @@ const SniffOrb = () => {
 
             {/* 筛选栏。没有条目时不画：一排点了没反应的按钮比没有更让人困惑 */}
             {items.length > 0 && (
-                <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/[0.07] px-2 py-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-900/[0.07] px-2 py-1.5">
                     {FILTERS.map((option) => (
                         <button
                             key={option.value}
                             type="button"
                             onClick={() => setFilter(option.value)}
                             className={`rounded px-1.5 py-0.5 text-[10px] transition ${filter === option.value
-                                ? 'bg-sky-500/25 text-sky-200'
-                                : 'text-slate-500 hover:bg-white/[0.06] hover:text-slate-300'
+                                ? 'bg-sky-500/15 text-sky-700'
+                                : 'text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-700'
                                 }`}
                         >
                             {option.label}
@@ -648,14 +648,14 @@ const SniffOrb = () => {
                         title={activeTabId === null
                             ? '先在标签栏里选中一个标签页'
                             : '清掉这个标签页嗅到的全部条目（不影响其它标签页）'}
-                        className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-slate-500 transition hover:text-rose-300 disabled:opacity-30"
+                        className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-slate-500 transition hover:text-rose-700 disabled:opacity-30"
                     >
                         清空此标签页
                     </button>
                     <button
                         type="button"
                         onClick={() => void clear()}
-                        className="rounded px-1.5 py-0.5 text-[10px] text-slate-500 transition hover:text-rose-300"
+                        className="rounded px-1.5 py-0.5 text-[10px] text-slate-500 transition hover:text-rose-700"
                     >
                         清空全部
                     </button>
@@ -669,7 +669,7 @@ const SniffOrb = () => {
               比"推全部"更接近实际用法，且不必先清空列表。
             */}
             {filtered.some((item) => isPlayableMedia(item.type as MediaType)) && (
-                <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.07] px-2 py-1.5">
+                <div className="flex shrink-0 items-center gap-2 border-b border-slate-900/[0.07] px-2 py-1.5">
                     <span className="text-[10px] text-slate-500">
                         当前 {filtered.length} 条
                     </span>
@@ -677,7 +677,7 @@ const SniffOrb = () => {
                         type="button"
                         onClick={() => void push(filtered)}
                         title="把当前筛选出的可播放条目全部送进应用播放器"
-                        className="ml-auto rounded-lg bg-emerald-500/15 px-2 py-1 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+                        className="ml-auto rounded-lg bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-700 transition hover:bg-emerald-500/20"
                     >
                         全部推送到播放器
                     </button>
@@ -707,22 +707,22 @@ const SniffOrb = () => {
                             */}
                             {activeTabId === null && (
                                 <h3
-                                    className="sticky top-0 z-10 flex items-center gap-1.5 border-y border-white/[0.07] bg-slate-900/95 px-3 py-1 backdrop-blur-sm"
+                                    className="sticky top-0 z-10 flex items-center gap-1.5 border-y border-slate-900/[0.07] bg-white/95 px-3 py-1 backdrop-blur-sm"
                                     title={group.pageUrl || '这条结果没有记录来源页面'}
                                 >
-                                    <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-slate-400">
+                                    <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-slate-600">
                                         {shortenPage(group.pageUrl)}
                                     </span>
-                                    <span className="shrink-0 font-mono text-[9px] text-slate-600">
+                                    <span className="shrink-0 font-mono text-[9px] text-slate-400">
                                         {group.items.length}
                                     </span>
                                 </h3>
                             )}
-                            <ul className="divide-y divide-white/5">
+                            <ul className="divide-y divide-slate-900/10">
                                 {group.items.map((item) => (
-                                    <li key={item.url} className="group px-3 py-2 hover:bg-white/[0.04]">
+                                    <li key={item.url} className="group px-3 py-2 hover:bg-slate-900/[0.04]">
                                         <div className="flex items-center gap-2">
-                                            <span className="shrink-0 rounded bg-indigo-500/20 px-1 py-0.5 font-mono text-[9px] text-indigo-300">
+                                            <span className="shrink-0 rounded bg-indigo-500/15 px-1 py-0.5 font-mono text-[9px] text-indigo-700">
                                                 {item.ext}
                                             </span>
                                             {/*
@@ -731,13 +731,13 @@ const SniffOrb = () => {
                                             */}
                                             <span
                                                 className={`shrink-0 rounded px-1 py-0.5 text-[9px] ${item.source === 'network'
-                                                    ? 'bg-emerald-500/15 text-emerald-300/80'
-                                                    : 'bg-white/[0.06] text-slate-500'
+                                                    ? 'bg-emerald-500/10 text-emerald-700/80'
+                                                    : 'bg-slate-900/[0.06] text-slate-500'
                                                     }`}
                                             >
                                                 {SOURCE_LABEL[item.source] || item.source}
                                             </span>
-                                            <span className="min-w-0 flex-1 truncate text-[11px] text-slate-200" title={item.title}>
+                                            <span className="min-w-0 flex-1 truncate text-[11px] text-slate-800" title={item.title}>
                                                 {item.title}
                                             </span>
                                             <button
@@ -747,7 +747,7 @@ const SniffOrb = () => {
                                                 title={isPlayableMedia(item.type as MediaType)
                                                     ? '直接送进应用播放器播放（不落盘）'
                                                     : '不是可播放的媒体，无法推送'}
-                                                className="shrink-0 rounded px-1.5 py-0.5 text-[9px] text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-emerald-300 disabled:opacity-0"
+                                                className="shrink-0 rounded px-1.5 py-0.5 text-[9px] text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-emerald-700 disabled:opacity-0"
                                             >
                                                 播放
                                             </button>
@@ -757,12 +757,12 @@ const SniffOrb = () => {
                                                 title={requiresFfmpeg(item.type, item.ext)
                                                     ? '用应用内的 ffmpeg 下载（流媒体）'
                                                     : '交给浏览器下载（Ctrl+J 可看进度）'}
-                                                className="shrink-0 rounded px-1.5 py-0.5 text-[9px] text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-indigo-300"
+                                                className="shrink-0 rounded px-1.5 py-0.5 text-[9px] text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-indigo-700"
                                             >
                                                 下载
                                             </button>
                                         </div>
-                                        <div className="mt-0.5 truncate font-mono text-[9px] text-slate-600" title={item.url}>
+                                        <div className="mt-0.5 truncate font-mono text-[9px] text-slate-400" title={item.url}>
                                             {item.url}
                                         </div>
                                     </li>

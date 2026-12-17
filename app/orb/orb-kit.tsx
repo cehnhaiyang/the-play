@@ -610,7 +610,7 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
          * 只剩一半命中区（圆角切掉的是弓形，占三角形面积的 57%）。
          * 把手是**边框级**的东西，不该被表面裁。
          */
-        <div className="animate-orb-unfold relative h-full w-full font-sans text-slate-200 select-none">
+        <div className="animate-orb-unfold relative h-full w-full font-sans text-slate-800 select-none">
             {/*
               面板底色：**不用 `backdrop-blur`**。
 
@@ -620,15 +620,15 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
               一直在动（流式输出、滚动、拖拽）。换成实色之后画面几乎一样，
               每帧省下一次全窗模糊。
 
-              不透明度从 95% 提到 97%：文字压在深底上更实，读数更清楚。
+              不透明度从 95% 提到 97%：浅色底上的深色文字更实，读数更清楚。
             */}
-            <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-slate-950/[0.97] shadow-[0_24px_80px_rgba(0,0,0,0.7)]">
+            <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-900/12 bg-white/[0.97] shadow-[0_24px_80px_rgba(15,23,42,0.18)]">
                 {/*
                  * 只有 header 是拖动区。面板本体挂着滚动列表和输入框，
                  * 整块都可拖的话选不中文字、点不到按钮。
                  */}
                 <header
-                    className="flex shrink-0 cursor-grab items-center gap-2.5 border-b border-white/10 px-3 py-2.5 active:cursor-grabbing"
+                    className="flex shrink-0 cursor-grab items-center gap-2.5 border-b border-slate-900/10 px-3 py-2.5 active:cursor-grabbing"
                     onPointerDown={onPointerDown}
                     onPointerMove={onPointerMove}
                     onPointerUp={onPointerUp}
@@ -637,8 +637,8 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
                         {icon}
                     </span>
                     <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-semibold text-white">{label}</span>
-                        <span className="block truncate text-[10px] text-slate-400">{hint}</span>
+                        <span className="block truncate text-[13px] font-semibold text-slate-900">{label}</span>
+                        <span className="block truncate text-[10px] text-slate-600">{hint}</span>
                     </span>
                     {toolbar}
                     <button
@@ -646,7 +646,7 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
                         onClick={() => window.orbApi?.setOpen(false)}
                         title="收起（Esc）"
                         aria-label="收起"
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-slate-400 transition hover:border-white/20 hover:bg-white/[0.12] hover:text-white"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 bg-slate-900/[0.06] text-slate-600 transition hover:border-slate-900/20 hover:bg-slate-900/[0.12] hover:text-slate-900"
                     >
                         <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
                             <path d="M6 6l12 12M18 6L6 18" />
@@ -684,7 +684,7 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
                 onPointerCancel={onResizeUp}
                 title="拖动调整面板大小"
                 aria-label="调整面板大小"
-                className="absolute right-0 bottom-0 h-4 w-4 cursor-nwse-resize text-slate-600 transition hover:text-slate-300 [clip-path:polygon(100%_0,100%_100%,0_100%)]"
+                className="absolute right-0 bottom-0 h-4 w-4 cursor-nwse-resize text-slate-400 transition hover:text-slate-700 [clip-path:polygon(100%_0,100%_100%,0_100%)]"
             >
                 {/* 两条斜线离角 5px 与 10px，都落在三角形内，不会被裁掉半截 */}
                 <svg

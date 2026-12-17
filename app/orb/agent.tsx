@@ -67,7 +67,7 @@ const sessionLabel = (session: AgentSessionMeta): string =>
  * 它们长得完全一样（同级、同权重），写三遍就是三处可能改漏的地方 ——
  * 而漏掉的那一个不会报错，只会在悬停时颜色不一样。
  */
-const SESSION_BUTTON = 'shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-30';
+const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30';
 
 /**
  * 压缩档位候选。
@@ -156,8 +156,8 @@ const TabPanel = ({ id, children }: { id: AgentTab; children: ReactNode }) => (
  */
 const Banner = ({ tone, children }: { tone: 'amber' | 'rose'; children: ReactNode }) => (
     <div className={`shrink-0 border-b px-3 py-1.5 text-[10px] leading-relaxed ${tone === 'rose'
-        ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-        : 'border-amber-500/30 bg-amber-500/10 text-amber-300'}`}
+        ? 'border-rose-500/30 bg-rose-500/10 text-rose-700'
+        : 'border-amber-600/30 bg-amber-500/10 text-amber-700'}`}
     >
         {children}
     </div>
@@ -544,7 +544,7 @@ const AgentOrb = () => {
         <nav
             role="tablist"
             aria-label="Agent 面板"
-            className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-white/[0.07] px-1.5 py-1 scrollbar-hide"
+            className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-slate-900/[0.07] px-1.5 py-1 scrollbar-hide"
         >
             {AGENT_TABS.map((entry) => (
                 <button
@@ -564,8 +564,8 @@ const AgentOrb = () => {
                     onClick={() => setTab(entry.id)}
                     onKeyDown={onTabKeyDown}
                     className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${tab === entry.id
-                        ? 'bg-fuchsia-500/20 text-fuchsia-200'
-                        : 'text-slate-500 hover:bg-white/[0.06] hover:text-slate-300'
+                        ? 'bg-fuchsia-500/15 text-fuchsia-700'
+                        : 'text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-700'
                         }`}
                 >
                     {entry.label}
@@ -585,7 +585,7 @@ const AgentOrb = () => {
                 <button
                     type="button"
                     onClick={() => void act({ type: 'stop' })}
-                    className="shrink-0 rounded-lg bg-rose-500/20 px-2 py-1 text-[10px] font-bold text-rose-300 transition hover:bg-rose-500/30"
+                    className="shrink-0 rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-700 transition hover:bg-rose-500/20"
                 >
                     停止
                 </button>
@@ -594,7 +594,7 @@ const AgentOrb = () => {
                 type="button"
                 onClick={() => void act({ type: 'clear' })}
                 disabled={busy || messages.length === 0}
-                className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-300 disabled:opacity-30"
+                className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-700 disabled:opacity-30"
             >
                 清空
             </button>
@@ -613,7 +613,7 @@ const AgentOrb = () => {
      * 都不碰历史（见 renameSession），拦它只会让用户以为改名坏了。
      */
     const sessionBar = sessions.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.07] px-2 py-1.5">
+        <div className="flex shrink-0 items-center gap-1 border-b border-slate-900/[0.07] px-2 py-1.5">
             {renaming ? (
                 <>
                     <input
@@ -632,19 +632,19 @@ const AgentOrb = () => {
                         maxLength={AGENT_SESSION_TITLE_MAX}
                         aria-label="会话名"
                         placeholder="会话名（留空则用第一条提问）"
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-200 outline-none placeholder:text-slate-600 focus:border-white/25"
+                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[11px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-slate-900/25"
                     />
                     <button
                         type="button"
                         onClick={commitRename}
-                        className="shrink-0 rounded-lg bg-fuchsia-500/20 px-2 py-1 text-[10px] font-medium text-fuchsia-200 transition hover:bg-fuchsia-500/30"
+                        className="shrink-0 rounded-lg bg-fuchsia-500/15 px-2 py-1 text-[10px] font-medium text-fuchsia-700 transition hover:bg-fuchsia-500/20"
                     >
                         确定
                     </button>
                     <button
                         type="button"
                         onClick={() => setRenaming(null)}
-                        className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-300"
+                        className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-700"
                     >
                         取消
                     </button>
@@ -660,7 +660,7 @@ const AgentOrb = () => {
                         disabled={!canEdit}
                         aria-label="切换会话"
                         title={canEdit ? '切换会话' : '运行中不能切换会话'}
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950/60 px-1.5 py-1 text-[10px] text-slate-300 outline-none focus:border-white/25 disabled:opacity-40"
+                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-1 text-[10px] text-slate-700 outline-none focus:border-slate-900/25 disabled:opacity-40"
                     >
                         {sessions.map((session) => (
                             <option key={session.id} value={session.id}>{sessionLabel(session)}</option>
@@ -741,7 +741,7 @@ const AgentOrb = () => {
                       提示条与引擎的丢弃判据共用一份（collectDroppedRules）。
                     */}
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200">
+                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -753,7 +753,7 @@ const AgentOrb = () => {
             {tab === 'headers' && (
                 <TabPanel id="headers">
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-2 py-1.5 text-[9px] leading-relaxed text-amber-200">
+                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -793,7 +793,7 @@ const AgentOrb = () => {
                                 fetch 结果，并在跨页面导航后继续同一轮任务。
                             </p>
                         ) : (
-                            <ul className="divide-y divide-white/5">
+                            <ul className="divide-y divide-slate-900/10">
                                 {messages.map((message) => (
                                     <MessageRowMemo
                                         key={message.id}
@@ -811,7 +811,7 @@ const AgentOrb = () => {
                         )}
                     </div>
 
-                    <div className="shrink-0 border-t border-white/10 p-2">
+                    <div className="shrink-0 border-t border-slate-900/10 p-2">
                         {/*
                           次要动作放在输入框上方，不占标题栏。
                           标题栏只有 440px 宽，塞进「停止 / 压缩 / 导出 /
@@ -823,17 +823,17 @@ const AgentOrb = () => {
                                 onClick={() => void act({ type: 'compact' })}
                                 disabled={busy || state?.compacting || !state?.canCompact}
                                 title="把分界线之后的旧消息压成摘要（不可逆，但比清空保留更多）"
-                                className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-30"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 {state?.compacting ? '压缩中…' : '压缩上下文'}
                             </button>
-                            <span className="h-3 w-px bg-white/10" />
+                            <span className="h-3 w-px bg-slate-900/10" />
                             <button
                                 type="button"
                                 onClick={() => exportAgentSession(messages)}
                                 disabled={messages.length === 0}
                                 title="导出完整会话（含推理过程）"
-                                className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-30"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 导出
                             </button>
@@ -842,7 +842,7 @@ const AgentOrb = () => {
                                 onClick={() => exportAgentSession(messages, { includeReasoning: false })}
                                 disabled={messages.length === 0}
                                 title="导出不含推理过程的版本（适合分享）"
-                                className="shrink-0 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-400 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-30"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 简洁版
                             </button>
@@ -864,8 +864,8 @@ const AgentOrb = () => {
                                     onClick={() => void act({ type: 'set-compact-ratio', ratio })}
                                     disabled={busy || state?.compacting}
                                     className={`shrink-0 rounded-lg px-1.5 py-0.5 text-[9px] font-medium transition disabled:opacity-30 ${state?.compactRatio === ratio
-                                        ? 'bg-fuchsia-500/20 text-fuchsia-200'
-                                        : 'text-slate-600 hover:bg-white/[0.06] hover:text-slate-300'
+                                        ? 'bg-fuchsia-500/15 text-fuchsia-700'
+                                        : 'text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700'
                                         }`}
                                 >
                                     {ratio}
@@ -887,7 +887,7 @@ const AgentOrb = () => {
                                 rows={2}
                                 placeholder="Enter 发送，Shift+Enter 换行"
                                 disabled={busy || state?.contextFull}
-                                className="min-h-0 flex-1 resize-none rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 font-mono text-[12px] leading-relaxed text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-white/25 focus:bg-slate-950/80 disabled:opacity-50"
+                                className="min-h-0 flex-1 resize-none rounded-xl border border-slate-900/10 bg-slate-900/[0.05] px-3 py-2 font-mono text-[12px] leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-900/25 focus:bg-slate-900/[0.08] disabled:opacity-50"
                             />
                             <button
                                 type="button"
@@ -931,7 +931,7 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
     if (save === null || !visible) return null;
 
     return (
-        <p className={`mt-2 text-[9px] ${save.ok ? 'text-emerald-400/70' : 'text-rose-300'}`}>
+        <p className={`mt-2 text-[9px] ${save.ok ? 'text-emerald-600/70' : 'text-rose-700'}`}>
             {save.ok
                 ? '已保存并对当前页面生效。'
                 : '规则已对当前页面生效，但写入本地存储失败（配额可能已满）—— 重启浏览器后会丢失。'}
@@ -945,9 +945,9 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
 
 /** 正文语气。三次判断不值得 useMemo：每次快照都是新的消息对象，依赖永远在变 */
 const bodyTone = (message: AgentMessage): string => {
-    if (message.role === 'user') return 'text-slate-200';
-    if (message.role === 'assistant') return 'text-slate-300';
-    return message.ok === false ? 'text-rose-300' : 'text-emerald-300';
+    if (message.role === 'user') return 'text-slate-800';
+    if (message.role === 'assistant') return 'text-slate-700';
+    return message.ok === false ? 'text-rose-700' : 'text-emerald-700';
 };
 
 const MessageRow = ({
@@ -1031,16 +1031,16 @@ const MessageRow = ({
     /* 压缩分界线单独画：它既不是模型说的话也不是用户的提问 */
     if (message.compaction) {
         return (
-            <li className="bg-white/[0.03] px-3 py-2">
+            <li className="bg-slate-900/[0.04] px-3 py-2">
                 <div className="mb-1 flex items-center gap-2">
-                    <span className="h-px flex-1 bg-white/10" />
+                    <span className="h-px flex-1 bg-slate-900/10" />
                     <span className="text-[9px] text-slate-500">上下文已压缩</span>
-                    <span className="h-px flex-1 bg-white/10" />
+                    <span className="h-px flex-1 bg-slate-900/10" />
                 </div>
                 <button
                     type="button"
                     onClick={() => setExpanded((v) => !v)}
-                    className="text-[9px] text-slate-500 hover:text-slate-300"
+                    className="text-[9px] text-slate-500 hover:text-slate-700"
                 >
                     {expanded ? '收起摘要' : '查看摘要'}
                 </button>
@@ -1056,11 +1056,11 @@ const MessageRow = ({
     return (
         <li className="group px-3 py-2">
             <div className="mb-0.5 flex items-center gap-1.5">
-                <span className={`rounded px-1 py-0.5 font-mono text-[9px] ${message.notice ? 'bg-amber-500/20 text-amber-300' : 'bg-white/10 text-slate-400'}`}>
+                <span className={`rounded px-1 py-0.5 font-mono text-[9px] ${message.notice ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
                     {badge}
                 </span>
                 {message.usage && (
-                    <span className="font-mono text-[9px] text-slate-600">
+                    <span className="font-mono text-[9px] text-slate-400">
                         {message.usage.totalTokens} tok
                     </span>
                 )}
@@ -1068,7 +1068,7 @@ const MessageRow = ({
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="ml-auto text-[9px] text-slate-500 hover:text-slate-300"
+                        className="ml-auto text-[9px] text-slate-500 hover:text-slate-700"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
@@ -1084,7 +1084,7 @@ const MessageRow = ({
                         type="button"
                         onClick={onCopy}
                         title="复制这条的完整内容"
-                        className="text-[9px] text-slate-500 hover:text-sky-300"
+                        className="text-[9px] text-slate-500 hover:text-sky-700"
                     >
                         {copied ? '已复制' : '复制'}
                     </button>
@@ -1100,7 +1100,7 @@ const MessageRow = ({
                             type="button"
                             onClick={onRewind}
                             title="回退到这条之前（这条及之后的全部移除），提问会填回输入框"
-                            className="text-[9px] text-slate-500 hover:text-amber-300"
+                            className="text-[9px] text-slate-500 hover:text-amber-700"
                         >
                             回退
                         </button>
@@ -1108,7 +1108,7 @@ const MessageRow = ({
                             type="button"
                             onClick={onRemove}
                             title="只删这一条"
-                            className="text-[9px] text-slate-500 hover:text-rose-300"
+                            className="text-[9px] text-slate-500 hover:text-rose-700"
                         >
                             删除
                         </button>
@@ -1123,17 +1123,17 @@ const MessageRow = ({
               助手气泡没有 intent 与脚本，于是自然退化成「推理 → 正文」。
             */}
             {intent && (
-                <p className="mb-1 text-[10px] leading-relaxed text-slate-400">{intent}</p>
+                <p className="mb-1 text-[10px] leading-relaxed text-slate-600">{intent}</p>
             )}
 
             {message.reasoning && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-white/[0.03] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
+                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
                     {message.reasoning}
                 </pre>
             )}
 
             {message.script && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-white/[0.03] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
+                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
                     {message.script}
                 </pre>
             )}
@@ -1196,14 +1196,14 @@ const MessageRowMemo = memo(MessageRow, (prev, next) => (
  * 隔出来之后，增量只重渲这一个节点。
  */
 const StreamingBubble = memo(({ content, reasoning }: { content: string; reasoning: string }) => (
-    <div className="border-t border-white/5 px-3 py-2">
+    <div className="border-t border-slate-900/10 px-3 py-2">
         {reasoning && (
             <pre className="mb-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-500">
                 {reasoning}
             </pre>
         )}
         {content && (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-300">
+            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-700">
                 {content}
             </pre>
         )}
@@ -1262,15 +1262,15 @@ const FieldInput = ({
     tone?: string;
 }) => (
     <label className="block min-w-0">
-        <span className="mb-0.5 block text-[9px] font-bold uppercase tracking-wider text-slate-600">{label}</span>
+        <span className="mb-0.5 block text-[9px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
         <input
             value={value}
             placeholder={placeholder}
             onChange={(event) => onChange(event.target.value)}
             spellCheck={false}
-            className={`w-full rounded-lg border border-white/10 bg-slate-950/70 px-2 py-1 font-mono text-[10px] outline-none transition focus:border-white/25 ${tone || 'text-slate-200'}`}
+            className={`w-full rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 font-mono text-[10px] outline-none transition focus:border-slate-900/25 ${tone || 'text-slate-800'}`}
         />
-        {hint && <span className="mt-0.5 block truncate text-[9px] text-slate-600">{hint}</span>}
+        {hint && <span className="mt-0.5 block truncate text-[9px] text-slate-400">{hint}</span>}
     </label>
 );
 
@@ -1299,25 +1299,25 @@ const RuleSection = ({
             <div className="mb-1.5 flex items-start justify-between gap-2">
                 <div className="min-w-0">
                     <h4 className={`text-[11px] font-bold ${tone}`}>{title}</h4>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-600">{desc}</p>
+                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-400">{desc}</p>
                 </div>
                 <button
                     type="button"
                     onClick={() => onChange([...rules, emptyFieldRule()])}
-                    className="shrink-0 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 transition hover:bg-white/[0.12] hover:text-white"
+                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-700 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
                 >
                     新增
                 </button>
             </div>
 
             {rules.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-white/10 px-2 py-2 text-[10px] text-slate-600">还没有规则。</p>
+                <p className="rounded-lg border border-dashed border-slate-900/10 px-2 py-2 text-[10px] text-slate-400">还没有规则。</p>
             ) : (
                 <div className="space-y-1.5">
                     {rules.map((rule, index) => (
                         <div
                             key={rule.id || index}
-                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-white/10 bg-white/[0.04]' : 'border-white/5 bg-black/20 opacity-60'}`}
+                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-slate-900/10 bg-slate-900/[0.04]' : 'border-slate-900/10 bg-slate-900/[0.06] opacity-60'}`}
                         >
                             <div className="mb-1 flex items-center gap-1.5">
                                 <input
@@ -1328,14 +1328,14 @@ const RuleSection = ({
                                 />
                                 <span className="text-[9px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isFieldRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-300" title="目标键为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-500/15 px-1 text-[9px] text-amber-700" title="目标键为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(rules.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[9px] text-slate-600 transition hover:text-rose-300"
+                                    className="ml-auto shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
                                 >
                                     删除
                                 </button>
@@ -1378,19 +1378,19 @@ const RulesTab = ({
           能力边界必须写出来。不写的话，用户遇到"改了没反应"会一直以为
           是自己规则写错了，而真正的原因在架构上（钩子只装在页面主世界）。
         */}
-        <div className="rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1.5 text-[9px] leading-relaxed text-slate-500">
-            规则作用于<strong className="text-slate-400">当前页面的 JS</strong>（XHR / fetch / 存储）。
+        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[9px] leading-relaxed text-slate-500">
+            规则作用于<strong className="text-slate-600">当前页面的 JS</strong>（XHR / fetch / 存储）。
             以下不生效：Web Worker / Service Worker 内部解析、跨域 iframe 内的请求、
-            页面在注入前就存下了 <code className="text-slate-400">JSON.parse</code> 引用、WASM 解析。
+            页面在注入前就存下了 <code className="text-slate-600">JSON.parse</code> 引用、WASM 解析。
             <br />
-            存储规则只覆盖 <code className="text-slate-400">storage.getItem(k)</code>，
-            不覆盖 <code className="text-slate-400">storage[k]</code> 这种具名属性读法。
+            存储规则只覆盖 <code className="text-slate-600">storage.getItem(k)</code>，
+            不覆盖 <code className="text-slate-600">storage[k]</code> 这种具名属性读法。
         </div>
 
         <RuleSection
             title="响应篡改"
             desc="拦截 JSON 响应并替换目标字段。同名规则也会改写 localStorage / sessionStorage 的读取结果。"
-            tone="text-cyan-300"
+            tone="text-cyan-700"
             rules={rules.interceptRules}
             onChange={(interceptRules) => onChange({ ...rules, interceptRules })}
         />
@@ -1431,29 +1431,29 @@ const HeadersTab = ({
         <div className="space-y-2">
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h4 className="text-[11px] font-bold text-amber-300">请求头注入</h4>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-600">
+                    <h4 className="text-[11px] font-bold text-amber-700">请求头注入</h4>
+                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-400">
                         修改或注入 HTTP Request Headers，例如 Authorization、User-Agent。
-                        <strong className="text-slate-400"> 值留空表示删除该请求头。</strong>
+                        <strong className="text-slate-600"> 值留空表示删除该请求头。</strong>
                     </p>
                 </div>
                 <button
                     type="button"
                     onClick={() => onChange([...headers, emptyHeaderRule()])}
-                    className="shrink-0 rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300 transition hover:bg-white/[0.12] hover:text-white"
+                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-700 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
                 >
                     新增
                 </button>
             </div>
 
             {headers.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-white/10 px-2 py-2 text-[10px] text-slate-600">还没有请求头规则。</p>
+                <p className="rounded-lg border border-dashed border-slate-900/10 px-2 py-2 text-[10px] text-slate-400">还没有请求头规则。</p>
             ) : (
                 <div className="space-y-1.5">
                     {headers.map((rule, index) => (
                         <div
                             key={rule.id || index}
-                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-white/10 bg-white/[0.04]' : 'border-white/5 bg-black/20 opacity-60'}`}
+                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-slate-900/10 bg-slate-900/[0.04]' : 'border-slate-900/10 bg-slate-900/[0.06] opacity-60'}`}
                         >
                             <div className="mb-1 flex items-center gap-1.5">
                                 <input
@@ -1464,14 +1464,14 @@ const HeadersTab = ({
                                 />
                                 <span className="text-[9px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isHeaderRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/20 px-1 text-[9px] text-amber-300" title="Header 名为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-500/15 px-1 text-[9px] text-amber-700" title="Header 名为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(headers.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[9px] text-slate-600 transition hover:text-rose-300"
+                                    className="ml-auto shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
                                 >
                                     删除
                                 </button>
@@ -1484,7 +1484,7 @@ const HeadersTab = ({
                                     value={rule.headerValue}
                                     placeholder="留空 = 删除该请求头"
                                     onChange={(v) => update(index, 'headerValue', v)}
-                                    tone="text-amber-300"
+                                    tone="text-amber-700"
                                 />
                             </div>
                         </div>
@@ -1604,24 +1604,24 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
     return (
         <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-                <p className="text-[9px] leading-relaxed text-slate-600">
-                    改完即时生效。这里显示的是<strong className="text-slate-400">真实值</strong>，
+                <p className="text-[9px] leading-relaxed text-slate-400">
+                    改完即时生效。这里显示的是<strong className="text-slate-600">真实值</strong>，
                     页面 JS 读到的可能被规则改写。
                 </p>
                 <button
                     type="button"
                     onClick={() => void refresh()}
                     disabled={loading}
-                    className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-slate-400 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-40"
+                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/5 px-2 py-0.5 text-[10px] text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-40"
                 >
                     {loading ? '读取中…' : '刷新'}
                 </button>
             </div>
 
             {error && (
-                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-400/20 bg-rose-500/[0.08] px-2 py-1.5 text-[9px] text-rose-200">
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[9px] text-rose-700">
                     <span className="min-w-0">{error}</span>
-                    <button type="button" onClick={() => setError('')} className="shrink-0 text-rose-300/70 hover:text-rose-100">关闭</button>
+                    <button type="button" onClick={() => setError('')} className="shrink-0 text-rose-700/70 hover:text-rose-900">关闭</button>
                 </div>
             )}
 
@@ -1683,22 +1683,22 @@ const StorageGroup = ({
     const keys = Object.keys(data);
 
     return (
-        <div className="rounded-lg border border-white/10 bg-white/[0.02]">
+        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.03]">
             <button
                 type="button"
                 onClick={onToggle}
-                className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left transition hover:bg-white/[0.04]"
+                className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left transition hover:bg-slate-900/[0.04]"
             >
-                <span className="text-[10px] text-slate-400">{expanded ? '▾' : '▸'}</span>
-                <span className="text-[11px] text-slate-300">{title}</span>
-                <span className="ml-auto font-mono text-[9px] text-slate-600">{keys.length}</span>
+                <span className="text-[10px] text-slate-600">{expanded ? '▾' : '▸'}</span>
+                <span className="text-[11px] text-slate-700">{title}</span>
+                <span className="ml-auto font-mono text-[9px] text-slate-400">{keys.length}</span>
             </button>
 
             {expanded && (
                 keys.length === 0 ? (
-                    <p className="border-t border-white/5 px-2 py-1.5 text-[9px] text-slate-600">没有数据。</p>
+                    <p className="border-t border-slate-900/10 px-2 py-1.5 text-[9px] text-slate-400">没有数据。</p>
                 ) : (
-                    <ul className="divide-y divide-white/5 border-t border-white/5">
+                    <ul className="divide-y divide-slate-900/10 border-t border-slate-900/10">
                         {keys.map((key) => (
                             <StorageRow key={key} name={key} value={data[key]} onSave={onSave} onDelete={onDelete} />
                         ))}
@@ -1748,12 +1748,12 @@ const StorageRow = ({
     return (
         <li className="px-2 py-1.5">
             <div className="flex items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400" title={name}>{name}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-600" title={name}>{name}</span>
                 {long && (
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="shrink-0 text-[9px] text-slate-600 transition hover:text-slate-300"
+                        className="shrink-0 text-[9px] text-slate-400 transition hover:text-slate-700"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
@@ -1761,7 +1761,7 @@ const StorageRow = ({
                 <button
                     type="button"
                     onClick={() => onDelete(name)}
-                    className="shrink-0 text-[9px] text-slate-600 transition hover:text-rose-300"
+                    className="shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
                 >
                     删除
                 </button>
@@ -1773,7 +1773,7 @@ const StorageRow = ({
                     onBlur={commit}
                     spellCheck={false}
                     rows={3}
-                    className="mt-0.5 w-full resize-y rounded border border-white/10 bg-slate-950/70 px-1.5 py-1 font-mono text-[10px] text-slate-300 outline-none focus:border-white/25"
+                    className="mt-0.5 w-full resize-y rounded border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-1 font-mono text-[10px] text-slate-700 outline-none focus:border-slate-900/25"
                 />
             ) : (
                 <input
@@ -1784,7 +1784,7 @@ const StorageRow = ({
                         if (event.key === 'Enter') { event.preventDefault(); commit(); }
                     }}
                     spellCheck={false}
-                    className="mt-0.5 w-full rounded border border-white/10 bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 outline-none focus:border-white/25"
+                    className="mt-0.5 w-full rounded border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 outline-none focus:border-slate-900/25"
                 />
             )}
         </li>
@@ -1859,11 +1859,11 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
     return (
         <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-                <label className="text-[9px] font-bold uppercase tracking-wider text-slate-600">Encoded Token</label>
+                <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Encoded Token</label>
                 <button
                     type="button"
                     onClick={() => void findJwt()}
-                    className="rounded-lg border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-400 transition hover:bg-white/[0.12] hover:text-white"
+                    className="rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
                 >
                     自动查找
                 </button>
@@ -1875,24 +1875,24 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
                 placeholder="请粘贴 JWT，例如 eyJhbGciOi…"
                 spellCheck={false}
                 rows={3}
-                className="w-full resize-y rounded-lg border border-white/10 bg-slate-950/70 p-2 font-mono text-[10px] leading-relaxed text-slate-300 outline-none transition focus:border-rose-400/40"
+                className="w-full resize-y rounded-lg border border-slate-900/10 bg-slate-900/[0.05] p-2 font-mono text-[10px] leading-relaxed text-slate-700 outline-none transition focus:border-rose-500/50"
             />
 
             {searchHint && (
-                <div className="rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1.5 text-[9px] text-slate-400">{searchHint}</div>
+                <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[9px] text-slate-600">{searchHint}</div>
             )}
 
             {decoded?.error && (
-                <div className="rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-2 py-1.5 text-[9px] text-amber-200">
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] text-amber-700">
                     无法解析：{decoded.error}
                 </div>
             )}
 
             {/* 上下叠放：面板窄，Header 与 Payload 并排会把两边都挤成竖排单字 */}
-            <JwtPanel title="Header" tone="text-rose-300" content={decoded?.header || '// Header info'} />
+            <JwtPanel title="Header" tone="text-rose-700" content={decoded?.header || '// Header info'} />
             <JwtPanel title="Payload" tone="text-violet-300" content={decoded?.payload || '// Payload data'} />
 
-            <p className="text-[9px] leading-relaxed text-slate-600">
+            <p className="text-[9px] leading-relaxed text-slate-400">
                 只做解码。改 payload 会让签名失效（签名覆盖的正是 payload），
                 这类改写请让 Agent 用 <code className="font-mono">tokens</code> 工具做。
             </p>
@@ -1903,7 +1903,7 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
 const JwtPanel = ({ title, tone, content }: { title: string; tone: string; content: string }) => (
     <div className="flex flex-col gap-1">
         <label className={`text-[9px] font-bold uppercase tracking-wider ${tone}`}>{title}</label>
-        <div className="max-h-40 overflow-auto rounded-lg border border-white/10 bg-white/[0.03] p-2">
+        <div className="max-h-40 overflow-auto rounded-lg border border-slate-900/10 bg-slate-900/[0.04] p-2">
             <pre className={`whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed ${tone}`}>{content}</pre>
         </div>
     </div>

@@ -1,0 +1,17 @@
+{
+  "name": "chatglm-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "本地网关：把 chatglm.cn 的对话接口包装成 OpenAI 兼容 API（含 WAF 签名、令牌刷新、会话映射）",
+  "main": "src/main.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node tools/self-test.js",
+    "test:live": "node tools/self-test.js --live"
+  },
+  "dependencies": {}
+}

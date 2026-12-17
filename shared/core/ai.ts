@@ -85,14 +85,9 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
         label: 'agent2api',
         note: '本地 agent2api（3065），自带默认密钥',
         baseUrl: 'http://127.0.0.1:3065/v1',
-        apiKey: 'sk-a2a-f345da9360a116c54801e02675eb0c37',
+        apiKey: 'sk-a2a-2af6b85cba3b204f2ca7b440ede630db',
         models: [
-            // workbuddy
-            { id: 'global:deepseek-v4.1-flash' },
-            { id: 'loomy:deepseek-v4.1-flash' },
-            { id: 'bear:deepseek-v4.1-flash' },
-            { id: 'trea:deepseek-v4.1-flash' },
-            { id: 'hy4flash-free' },
+            { id: 'deepseek-v4.1-flash' },
         ],
     },
 ];

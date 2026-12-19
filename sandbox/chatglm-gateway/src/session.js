@@ -4,7 +4,7 @@
  * 会话映射表
  *
  * 上游的一个硬限制（实测过）：
- *   /chatglm/backend-api/assistant/stream 只认两样东西 ——
+ *   /chatglm/agent-api/chat/stream 只认两样东西 ——
  *     · messages 里的最后一条 user 消息
  *     · conversation_id 指向的服务端历史
  *   把完整历史塞进 messages 是不生效的：

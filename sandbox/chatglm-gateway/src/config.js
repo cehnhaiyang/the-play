@@ -47,6 +47,16 @@ const DEFAULTS = {
     baseUrl: 'https://chatglm.cn',
     assistantId: '65940acff94777010aa6b796',
     chatMode: 'main_chat',
+    /**
+     * 对话端点。
+     *
+     * ⚠️ 必须是 /chatglm/agent-api/chat/stream，不能用 /chatglm/backend-api/assistant/stream：
+     *   · 网页端「普通对话」走的就是 chat/stream（generalStreamMode==='chat' → chat_mode main_chat）；
+     *   · assistant/stream 是网页端 deep_thinking 专用的那条线，历史消息写在别的库里，
+     *     用 page_messages_v2 / detail.latest_message 都读不到 →
+     *     结果就是「会话在列表里能看到标题，点进去没有内容」。
+     */
+    chatPath: '/chatglm/agent-api/chat/stream',
     defaultModel: 'glm-5.4',
     defaultReasoningEffort: 'high',
     platform: 'pc',
@@ -57,8 +67,26 @@ const DEFAULTS = {
     injectSystem: true,
     /** 没命中会话时，把历史以文本形式注入 prompt（已验证有效） */
     injectHistory: true,
-    /** 默认是否输出 reasoning_content（思考内容） */
-    includeReasoning: false,
+    /**
+     * 是否复用已有上游会话。
+     *
+     * false（默认）= 每次请求都新建会话：payload 里 conversation_id 恒为空字符串，
+     *   上下文完全靠「把历史渲染成上下文记录贴进 prompt」（injectHistory）。
+     *   好处：网页端每次都是一条干净的新会话，不会出现「续在旧会话里」。
+     * true = 老行为：拿历史指纹去 data/sessions.json 里找 conversation_id 复用。
+     *
+     * 单次请求可以用 body.reuse_session: true/false 覆盖。
+     */
+    reuseSession: false,
+    /** 默认是否输出 reasoning_content（思考内容）。默认开：上游的 think 默认就会返回给客户端。 */
+    includeReasoning: true,
+    /**
+     * ⚠️ 空闲超时（不是总时长上限）：
+     *   只有在「连续这么久一个字节都没从上游收到」时才判超时并中止；
+     *   只要上游还在出内容（think / text 增量），计时就不断重置 →
+     *   模型思考几分钟也不会被误判超时。
+     *   等响应头的阶段也受这个时间约束（建连卡死会报超时）。
+     */
     requestTimeoutMs: 180000,
   },
   log: {

@@ -188,8 +188,10 @@ export type AgentAction =
     | { type: 'compact' }
     | { type: 'set-compact-ratio'; ratio: number }
     | { type: 'remove-message'; id: string }
+    | { type: 'revert-compaction'; id: string }
     | { type: 'rewind'; id: string }
     | { type: 'new-session' }
+    | { type: 'import-session'; markdown: string }
     | { type: 'switch-session'; id: string }
     | { type: 'rename-session'; id: string; title: string }
     | { type: 'delete-session'; id: string };
@@ -410,41 +412,242 @@ export interface OrbShellProps {
     hint: string;
     /** 标题栏右侧的额外控件 */
     toolbar?: ReactNode;
+    /** 展开面板的背景不透明度（0–1）。默认 0.97 */
+    panelAlpha?: number;
+    /** 主进程布局通知里的展开/收起状态。窗口本身不卸载面板时，调用方靠它保存/恢复滚动位置 */
+    onOpenChange?: (open: boolean) => void;
     children: ReactNode;
 }
 
 /** 位移小于这个值算点击，不算拖动 */
 const DRAG_THRESHOLD_PX = 4;
 
-export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbShellProps) => {
+/**
+ * 拖动/缩放共用的指针会话。
+ *
+ * 指针事件统一挂在 `window` 上，捕获也挂在 `<html>` 上，而不是球或标题栏上。
+ *
+ * 这是"球还在、光标还是手形，但点击和拖动都没反应"的根因：以前捕获挂在
+ * 发起手势的元素上，而形态切换只改 CSS（球与面板都常驻 DOM），那个元素会被
+ * `display:none` 隐藏。一旦 pointerup 因窗口缩到 64x64 / 系统收回鼠标捕获而
+ * 没送到 —— 例如拖到一半按 Esc 收起 —— 捕获就留在隐藏节点上。命中测试仍指向
+ * 球（所以光标还是手形），但之后的事件全派给隐藏节点（所以点击和拖动都没反应）。
+ *
+ * 捕获改挂在永远不会隐藏的 `<html>` 上；会话也只存一个 ref。这样每次
+ * pointerdown 都能先结清上一轮，`pointermove` 里看到鼠标键已松开（buttons=0）
+ * 也会主动结清。隐藏节点再也接不到事件。
+ */
+interface PointerSession {
+    mode: 'drag' | 'resize';
+    pointerId: number;
+    origin: { x: number; y: number };
+    moved: boolean;
+    /** 是否已经通知主进程开始手势（拖动要过阈值，缩放按下即开始） */
+    started: boolean;
+    /** 按下的是球而不是面板标题栏：没移动就算一次点击 */
+    tapBall: boolean;
+}
+
+/** 这些控件上的按下是操作控件，不能被窗口拖动/缩放抢走 */
+const INTERACTIVE_SELECTOR = 'button, input, textarea, select, a, label';
+
+export const OrbShell = ({
+    icon,
+    accent,
+    label,
+    hint,
+    toolbar,
+    panelAlpha = 0.97,
+    onOpenChange,
+    children,
+}: OrbShellProps) => {
     const [isOpen, setIsOpen] = useState(false);
-    const [isDragging, setIsDragging] = useState(false);
-    const hasMoved = useRef(false);
+    const openRef = useRef(false);
+    const sessionRef = useRef<PointerSession | null>(null);
     const raf = useRef<number | null>(null);
-    /* 缩放与拖动各自一套状态，理由见下面 onResizeDown 那段 */
-    const [isResizing, setIsResizing] = useState(false);
-    const resizeRaf = useRef<number | null>(null);
+    /** rAF 合并时只保留最后一个屏幕坐标；拖动与缩放共用一条会话，不会串 */
+    const pendingPoint = useRef<{ x: number; y: number } | null>(null);
+
+    /**
+     * 结束当前指针会话。
+     *
+     * `commit=false` 用于形态切换、pointercancel、捕获丢失与鼠标键已松开的
+     * 自愈路径：这些情况下只清理，不把一次被取消的按下算成点击。
+     */
+    const finishSession = useCallback((commit: boolean) => {
+        const session = sessionRef.current;
+        if (!session) return;
+        sessionRef.current = null;
+        pendingPoint.current = null;
+        if (raf.current !== null) {
+            window.cancelAnimationFrame(raf.current);
+            raf.current = null;
+        }
+        const root = document.documentElement;
+        if (root.hasPointerCapture(session.pointerId)) {
+            root.releasePointerCapture(session.pointerId);
+        }
+
+        if (session.mode === 'resize') {
+            if (session.started) window.orbApi?.resizeEnd();
+            return;
+        }
+        if (session.started) window.orbApi?.dragEnd();
+        /*
+         * 点击展开在这里收口，而不是等浏览器补发的 click。
+         *
+         * click 的 target 会受 pointer capture 影响，且拖动刚结束那次 click
+         * 还要靠额外的时间窗屏蔽。直接看"按下到松开之间有没有超过阈值"既准确
+         * 又只有一份判断。
+         */
+        if (commit && session.tapBall && !session.moved && !openRef.current) {
+            window.orbApi?.setOpen(true);
+        }
+    }, []);
+
+    /** 一帧最多发一次位移 IPC。拖动与缩放共用 rAF，因为同一时刻只有一条会话 */
+    const scheduleMove = useCallback((point: { x: number; y: number }) => {
+        pendingPoint.current = point;
+        if (raf.current !== null) return;
+        raf.current = window.requestAnimationFrame(() => {
+            raf.current = null;
+            const session = sessionRef.current;
+            const latest = pendingPoint.current;
+            if (!session || !latest) return;
+            if (session.mode === 'resize') window.orbApi?.resizeMove(latest);
+            else window.orbApi?.dragMove(latest);
+        });
+    }, []);
 
     /*
      * 主进程改了窗口尺寸 → 切换形态。尺寸本身不在这里设，见文件头。
      *
-     * 顺手把两条手势状态清掉：拖到一半按 Esc（收起）时，指针捕获还挂在
-     * 那个 header 上，而 header 随形态切换被卸载了 —— pointerup 落到球身上，
-     * 而球身上那次 `isDragging` 已经是 false，于是提前 return。
-     * 结果是两个标记都留着：
-     *   · `isDragging` / `isResizing` 留着 → 下一次 pointermove 被当成"还在拖"；
-     *   · `hasMoved` 留着 → 球的 onClick 永远认为"刚拖过"，**点不开了**。
-     * 主进程那边也在 setOpen 里清基准，同一个理由。
+     * 收起时必须先把正在进行的指针会话结清：主进程缩小窗口后，之前垫在指针
+     * 下面的元素可能已经隐藏，pointerup 未必还能按原路径送达。捕获、rAF、
+     * 主进程里的拖动/缩放基准都在这里一起收口。
      */
     useEffect(() => {
         const off = window.orbApi?.onLayout(({ open }) => {
+            finishSession(false);
+            openRef.current = open;
             setIsOpen(open);
-            setIsDragging(false);
-            setIsResizing(false);
-            hasMoved.current = false;
+            onOpenChange?.(open);
         });
         return off;
-    }, []);
+    }, [finishSession, onOpenChange]);
+
+    /*
+     * 所有指针生命周期都在 window 上监听，并用捕获阶段抢在节点之前处理。
+     *
+     * pointerdown 用 `elementFromPoint` 反查真正的可交互元素，而不是信任
+     * `event.target`：即使上一轮的捕获还没解除（事件被系统派给别的节点），
+     * 看到的仍然是用户当前指向的球/标题栏/把手，下一轮能立刻恢复交互。
+     */
+    useEffect(() => {
+        const onPointerDown = (event: PointerEvent) => {
+            if (!event.isPrimary) return;
+            if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+            // 新的一次按下先结清可能残留的上一轮会话
+            finishSession(false);
+
+            const target = document.elementFromPoint(event.clientX, event.clientY);
+            if (!target) return;
+            const point = { x: event.screenX, y: event.screenY };
+
+            if (!openRef.current) {
+                if (!target.closest('[data-orb-ball]')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                sessionRef.current = {
+                    mode: 'drag',
+                    pointerId: event.pointerId,
+                    origin: point,
+                    moved: false,
+                    started: false,
+                    tapBall: true,
+                };
+                document.documentElement.setPointerCapture(event.pointerId);
+                return;
+            }
+
+            if (target.closest(INTERACTIVE_SELECTOR)) return;
+            const resizeHandle = target.closest('[data-orb-resize-handle]');
+            const dragHandle = target.closest('[data-orb-drag-handle]');
+            if (!resizeHandle && !dragHandle) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+            const mode: PointerSession['mode'] = resizeHandle ? 'resize' : 'drag';
+            sessionRef.current = {
+                mode,
+                pointerId: event.pointerId,
+                origin: point,
+                moved: false,
+                /*
+                 * 缩放的基准必须从按下那一刻开始记（主进程靠它算增量，按下位移
+                 * 为 0）；拖动则要过阈值才通知主进程，否则点击时的 1px 抖动会
+                 * 被当成一次拖动。
+                 */
+                started: mode === 'resize',
+                tapBall: false,
+            };
+            document.documentElement.setPointerCapture(event.pointerId);
+            if (mode === 'resize') window.orbApi?.resizeStart(point);
+        };
+
+        const onPointerMove = (event: PointerEvent) => {
+            const session = sessionRef.current;
+            if (!session || event.pointerId !== session.pointerId) return;
+            /*
+             * 鼠标键已经松开却没收到 pointerup（焦点切换、系统收回捕获等）。
+             * 下一次移动就是自愈点：不结清的话会话会一直挂在原地。
+             */
+            if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+                finishSession(false);
+                return;
+            }
+
+            const point = { x: event.screenX, y: event.screenY };
+            if (session.mode === 'drag' && !session.moved) {
+                const dx = point.x - session.origin.x;
+                const dy = point.y - session.origin.y;
+                if (Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return;
+                session.moved = true;
+                session.started = true;
+                window.orbApi?.dragStart(point);
+                return;
+            }
+            scheduleMove(point);
+        };
+
+        const onPointerUp = (event: PointerEvent) => {
+            if (sessionRef.current?.pointerId !== event.pointerId) return;
+            finishSession(true);
+        };
+        const onPointerCancel = (event: PointerEvent) => {
+            if (sessionRef.current?.pointerId !== event.pointerId) return;
+            finishSession(false);
+        };
+        const onLostPointerCapture = (event: PointerEvent) => {
+            if (sessionRef.current?.pointerId !== event.pointerId) return;
+            finishSession(false);
+        };
+
+        window.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('pointermove', onPointerMove, true);
+        window.addEventListener('pointerup', onPointerUp, true);
+        window.addEventListener('pointercancel', onPointerCancel, true);
+        window.addEventListener('lostpointercapture', onLostPointerCapture, true);
+        return () => {
+            window.removeEventListener('pointerdown', onPointerDown, true);
+            window.removeEventListener('pointermove', onPointerMove, true);
+            window.removeEventListener('pointerup', onPointerUp, true);
+            window.removeEventListener('pointercancel', onPointerCancel, true);
+            window.removeEventListener('lostpointercapture', onLostPointerCapture, true);
+            finishSession(false);
+        };
+    }, [finishSession, scheduleMove]);
 
     /* ESC 收起。主进程据此把窗口缩回球 */
     useEffect(() => {
@@ -456,125 +659,23 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [isOpen]);
 
-    const onPointerDown = useCallback((event: React.PointerEvent) => {
-        /*
-         * 展开态的 header 里有按钮（工具条、收起）。在这些控件上按下是要点击，
-         * 不是要拖窗口 —— 一旦 preventDefault + 抓指针，按钮就点不动了。
-         */
-        if ((event.target as HTMLElement).closest('button, input, textarea, select, a')) return;
-        event.preventDefault();
-        setIsDragging(true);
-        hasMoved.current = false;
-        /*
-         * 抓在 handler 挂着的那个元素上，不是 `event.target`。
-         *
-         * header 里的图标、标题都是子元素，抓到子元素上时指针事件只在
-         * 那个子元素范围内重定向；虽然能冒泡上来，但只要那个子元素在拖动
-         * 过程中被重渲染换掉，捕获就一起没了。
-         */
-        event.currentTarget.setPointerCapture(event.pointerId);
-    }, []);
-
-    const onPointerMove = useCallback((event: React.PointerEvent) => {
-        if (!isDragging) return;
-        /*
-         * 用 screenX/screenY 而不是 clientX/clientY。
-         *
-         * clientX 是**相对窗口**的，而窗口正在跟着鼠标移动 —— 用它算位移会
-         * 形成反馈：窗口挪一点，鼠标相对窗口的位置就变回去，表现为球跟不上手
-         * 或者疯狂抖动。screen 坐标是绝对屏幕坐标，不受窗口移动影响。
-         */
-        const point = { x: event.screenX, y: event.screenY };
-        if (!hasMoved.current) {
-            hasMoved.current = true;
-            window.orbApi?.dragStart(point);
-            return;
-        }
-        /* rAF 合并：pointermove 一帧能来好几次，每次都发 IPC 是纯浪费 */
-        if (raf.current !== null) return;
-        raf.current = window.requestAnimationFrame(() => {
-            raf.current = null;
-            window.orbApi?.dragMove(point);
-        });
-    }, [isDragging]);
-
-    const onPointerUp = useCallback((event: React.PointerEvent) => {
-        if (!isDragging) return;
-        setIsDragging(false);
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-        if (hasMoved.current) {
-            window.orbApi?.dragEnd();
-            /*
-             * 拖完松手浏览器会补一个 click。不把标记多留一会儿，那次 click
-             * 会被当成"点击展开" —— 表现为"一拖就开"。
-             */
-            window.setTimeout(() => {
-                hasMoved.current = false;
-            }, 50);
-        }
-    }, [isDragging]);
-
-    const onClick = useCallback(() => {
-        if (isOpen || hasMoved.current) return;
-        window.orbApi?.setOpen(true);
-    }, [isOpen]);
-
-    /*
-     * 缩放把手。
-     *
-     * 与拖动是**两套独立状态**：拖到一半又去抓把手时，共用一套标记会让两条
-     * 路径互相改写对方的基准点，窗口会跳。主进程那边同理（resizeAnchors）。
-     *
-     * 用 `screenX/screenY` 的理由与拖动相同 —— 窗口正在跟着手改尺寸，
-     * clientX 是相对窗口的，会形成反馈。
-     *
-     * 这里**只报指针位置**，尺寸怎么算全在主进程（增量、下限、贴边平移）。
-     * 渲染层自己算的话，那几条约束就得分叉成两份。
-     */
-    const onResizeDown = useCallback((event: React.PointerEvent) => {
-        // 防的是浏览器把这次按下当成选择/原生拖拽的起点（面板本身已 select-none）
-        event.preventDefault();
-        setIsResizing(true);
-        event.currentTarget.setPointerCapture(event.pointerId);
-        window.orbApi?.resizeStart({ x: event.screenX, y: event.screenY });
-    }, []);
-
-    const onResizeMove = useCallback((event: React.PointerEvent) => {
-        if (!isResizing) return;
-        const point = { x: event.screenX, y: event.screenY };
-        /* rAF 合并：pointermove 一帧能来好几次，每次都发 IPC 是纯浪费 */
-        if (resizeRaf.current !== null) return;
-        resizeRaf.current = window.requestAnimationFrame(() => {
-            resizeRaf.current = null;
-            window.orbApi?.resizeMove(point);
-        });
-    }, [isResizing]);
-
-    const onResizeUp = useCallback((event: React.PointerEvent) => {
-        if (!isResizing) return;
-        setIsResizing(false);
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-        window.orbApi?.resizeEnd();
-    }, [isResizing]);
-
     /*
      * 球的容器是**正方形**，且必须与窗口等大。
      *
      * 窗口本身是透明的，所以"球"其实是这个容器里的一个圆。容器用
      * `rounded-full` + `overflow-hidden`，圆角外的部分才不会画出来。
      */
-    if (!isOpen) {
-        return (
+    /*
+     * 球与面板**同时挂载**，只切换显示：收起时不能卸载面板，否则输入草稿、
+     * 滚动位置、展开的摘要和消息行内部状态都会丢。主进程收起时会把窗口缩到
+     * 64×64，所以滚动位置不能只靠浏览器保留 —— 由 AgentOrb 通过 onOpenChange
+     * 自己保存并在展开后恢复。
+     */
+    return (
+        <div className="relative h-full w-full">
             <div
-                className="animate-orb-unfold h-full w-full cursor-grab select-none active:cursor-grabbing"
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onClick={onClick}
+                className={`${isOpen ? 'hidden' : 'block'} animate-orb-unfold h-full w-full cursor-grab select-none active:cursor-grabbing`}
+                data-orb-ball=""
                 title={`${label} · ${hint}`}
             >
                 <div className="relative h-full w-full rounded-full">
@@ -598,47 +699,42 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
                     </span>
                 </div>
             </div>
-        );
-    }
-
-    return (
-        /*
-         * 两层：外层只做定位，内层是面板本体。
-         *
-         * 必须分开，因为内层带 `rounded-2xl` + `overflow-hidden` —— 那是给
-         * 内容用的圆角。缩放把手正好落在右下角那个 16px 圆角上，被它一裁就
-         * 只剩一半命中区（圆角切掉的是弓形，占三角形面积的 57%）。
-         * 把手是**边框级**的东西，不该被表面裁。
-         */
-        <div className="animate-orb-unfold relative h-full w-full font-sans text-slate-800 select-none">
+            {/*
+             * 两层：外层只做定位，内层是面板本体。
+             *
+             * 必须分开，因为内层带 `rounded-2xl` + `overflow-hidden` —— 那是给
+             * 内容用的圆角。缩放把手正好落在右下角那个 16px 圆角上，被它一裁就
+             * 只剩一半命中区（圆角切掉的是弓形，占三角形面积的 57%）。
+             * 把手是**边框级**的东西，不该被表面裁。
+             */}
+            <div className={`${isOpen ? 'animate-orb-unfold' : 'hidden'} relative h-full w-full font-sans text-slate-800 select-none`}>
             {/*
               面板底色：**不用 `backdrop-blur`**。
 
-              底色本来就写到了 95% 不透明，模糊层剩给用户看的只有那 5% ——
-              视觉上几乎为零，代价却是真的：透明窗口的 backdrop-filter 要求
+              底色默认写到 97% 不透明（用户可在 Agent 面板里调节），模糊层剩给
+              用户看的很少 —— 代价却是真的：透明窗口的 backdrop-filter 要求
               合成器每帧重新抓取并模糊窗口**背后的桌面内容**，而面板展开时
               一直在动（流式输出、滚动、拖拽）。换成实色之后画面几乎一样，
               每帧省下一次全窗模糊。
-
-              不透明度从 95% 提到 97%：浅色底上的深色文字更实，读数更清楚。
             */}
-            <div className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-900/12 bg-white/[0.97] shadow-[0_24px_80px_rgba(15,23,42,0.18)]">
+            <div
+                className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-900/12 shadow-[0_24px_80px_rgba(15,23,42,0.18)]"
+                style={{ backgroundColor: `rgba(255, 255, 255, ${Math.min(1, Math.max(0, panelAlpha))})` }}
+            >
                 {/*
                  * 只有 header 是拖动区。面板本体挂着滚动列表和输入框，
                  * 整块都可拖的话选不中文字、点不到按钮。
                  */}
                 <header
                     className="flex shrink-0 cursor-grab items-center gap-2.5 border-b border-slate-900/10 px-3 py-2.5 active:cursor-grabbing"
-                    onPointerDown={onPointerDown}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={onPointerUp}
+                    data-orb-drag-handle=""
                 >
                     <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${accent} text-white`}>
                         {icon}
                     </span>
                     <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-semibold text-slate-900">{label}</span>
-                        <span className="block truncate text-[10px] text-slate-600">{hint}</span>
+                        <span className="block truncate text-[14px] font-semibold text-slate-900">{label}</span>
+                        <span className="block truncate text-[11px] text-slate-600">{hint}</span>
                     </span>
                     {toolbar}
                     <button
@@ -678,10 +774,7 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
               列表行尾的按钮（"播放"/"下载"就在那一列）。
             */}
             <div
-                onPointerDown={onResizeDown}
-                onPointerMove={onResizeMove}
-                onPointerUp={onResizeUp}
-                onPointerCancel={onResizeUp}
+                data-orb-resize-handle=""
                 title="拖动调整面板大小"
                 aria-label="调整面板大小"
                 className="absolute right-0 bottom-0 h-4 w-4 cursor-nwse-resize text-slate-400 transition hover:text-slate-700 [clip-path:polygon(100%_0,100%_100%,0_100%)]"
@@ -698,6 +791,7 @@ export const OrbShell = ({ icon, accent, label, hint, toolbar, children }: OrbSh
                 >
                     <path d="M15 6L6 15M15 11L11 15" />
                 </svg>
+            </div>
             </div>
         </div>
     );

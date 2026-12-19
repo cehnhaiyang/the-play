@@ -58,9 +58,6 @@ const main = async () => {
   console.log('\n=== Agent 工具派发 ===');
   const agentToolsOk = await require('./agenttools.test.js').run();
 
-  console.log('\n=== 运行日志 ===');
-  const logsOk = require('./logs.test.js').run();
-
   console.log('\n=== 桥契约 ===');
   const bridgeOk = require('./bridge.test.js').run();
 
@@ -108,7 +105,7 @@ const main = async () => {
 
   if (!engineOk || !compatOk || !aibookOk || !aiproviderOk || !aiwireOk || !searchSyncOk || !searchAsyncOk
     || !mainStaticOk || !agentToolsOk
-    || !logsOk || !bridgeOk || !bridgeAppOk || !extSnifferOk || !extModelOk || !manifestOk || !scriptsOk
+    || !bridgeOk || !bridgeAppOk || !extSnifferOk || !extModelOk || !manifestOk || !scriptsOk
     || !ehentaiOk || !resourceUnitOk || !saveOutcomeOk || !ffmpegDiagOk || !ffmpegProxyOk || !hlsSignOk || !sidebarOk || !libraryOk || !localPlaybackOk) {
     process.exitCode = 1;
     console.log('\n存在失败用例。');

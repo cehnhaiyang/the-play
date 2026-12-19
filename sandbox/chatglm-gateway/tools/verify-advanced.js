@@ -1,6 +1,11 @@
 'use strict';
 
-/** 验证：会话命中复用 + 深度思考 reasoning_content 通道 */
+/**
+ * 验证两件事：
+ *   1) 多轮：默认「每次请求都新建上游会话」，上下文靠历史注入 prompt 保住
+ *      （顺便用 reuse_session:true 验证老的复用分支仍然可用）
+ *   2) 深度思考 reasoning_content 通道（默认开启）
+ */
 const path = require('node:path');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -51,7 +56,7 @@ async function sse(url, body, onEvent) {
     await waitHealth(base);
     const url = `${base}/v1/chat/completions`;
 
-    // 1) 多轮 → 第二次必须「会话命中」
+    // 1) 多轮：默认每轮新建会话（reuseSession=false），但第 2 轮仍应记得上下文（靠历史注入）
     let t1 = '';
     await sse(url, { model: 'glm-5.4-fast', stream: true, messages: [{ role: 'user', content: '我叫小明，记住这个名字。只回复"好"' }] },
       ev => { if (ev.chunk?.choices?.[0]?.delta?.content) t1 += ev.chunk.choices[0].delta.content; });
@@ -69,12 +74,12 @@ async function sse(url, body, onEvent) {
     console.log('第1轮:', JSON.stringify(t1.slice(0, 20)), ' 第2轮:', JSON.stringify(t2.slice(0, 20)));
     assert.ok(t2.includes('小明'), '第2轮应记得名字');
 
-    // 2) 深度思考 + include_reasoning
+    // 2) 深度思考：thinking 默认就返回，不用传 include_reasoning
     //    注意：上游只在模型真的"想"的时候才发 think 内容，
     //    简单问题（如 9.11 和 9.9 谁大）即使 max 也可能 thinkLen=0。
     let reason = ''; let text = '';
     await sse(url, {
-      model: 'glm-5.4-deep', stream: true, include_reasoning: true,
+      model: 'glm-5.4-deep', stream: true,
       messages: [{ role: 'user', content: '一个笼子里有鸡和兔共10只脚，鸡兔各几只？请说明推理过程' }],
     }, ev => {
       const d = ev.chunk?.choices?.[0]?.delta;
@@ -91,7 +96,15 @@ async function sse(url, body, onEvent) {
     await sleep(400);
   }
 
-  const hit = log.split('\n').filter(l => /会话命中|会话未命中|已登记会话映射/.test(l));
+  const hit = log.split('\n').filter(l => /会话命中|会话未命中|已登记会话映射|每次请求都新建会话/.test(l));
   console.log('\n── 会话相关日志 ──');
   console.log(hit.join('\n'));
+
+  // 默认模式下两次请求必须都是「新建会话」→ 两条不同的 conversation_id
+  const ids = [...log.matchAll(/conversation_id=([0-9a-f]{24})/g)].map(m => m[1]);
+  const uniq = [...new Set(ids)];
+  console.log(`\n本轮出现的 conversation_id: ${ids.length} 次，去重后 ${uniq.length} 个 → ${uniq.join(', ')}`);
+  assert.ok(uniq.length === ids.length, '每次请求都应该拿到全新的 conversation_id');
+  assert.ok(!/会话命中/.test(log), '默认模式下不应出现「会话命中」');
+  console.log('✓ 每次都新建会话（无复用）');
 })();

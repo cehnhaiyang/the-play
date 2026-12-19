@@ -1,5 +1,5 @@
 /**
- * Agent 会话导出（Markdown 单文件）。
+ * Agent 会话导出与反向导入（Markdown 单文件）。
  *
  * ## 导出的是完整会话
  *
@@ -13,14 +13,22 @@
  * ## 只有最后一步需要 DOM
  *
  * 文件名与 Markdown 文本都是纯函数；`exportAgentSession` 触发下载要 `document`。
+ *
+ * ## 导入必须与导出同源
+ *
+ * `parseAgentSessionMarkdown` 是 `buildAgentSessionMarkdown` 的逆运算：两边共用
+ * 文件头、段落标题、代码围栏与用量行的格式。改导出格式时必须同时改这里，
+ * 否则导出的文件再也导不回来 —— 那种故障在测试里只会表现为一条空列表。
  */
 import type {
     AgentCompaction,
     AgentExportOptions,
     AgentMessage,
+    AgentToolName,
     AiUsage,
 } from '../meta';
 import { downloadBlob } from './files';
+import { generateId } from './ids';
 
 /** 补零到两位 */
 const pad2 = (value: number): string => String(value).padStart(2, '0');
@@ -169,7 +177,7 @@ const buildAgentSessionFileName = (messages: AgentMessage[], options: AgentExpor
 };
 
 /** 会话 → Markdown 单文件（推理、脚本、返回值按选项收录） */
-const buildAgentSessionMarkdown = (messages: AgentMessage[], options: AgentExportOptions = {}): string => {
+export const buildAgentSessionMarkdown = (messages: AgentMessage[], options: AgentExportOptions = {}): string => {
     const { includeReasoning, at } = resolveExportOptions(options);
     const header = [
         `导出时间：${formatDateTime(at)}`,
@@ -192,4 +200,279 @@ export const exportAgentSession = (messages: AgentMessage[], options: AgentExpor
         type: 'text/markdown;charset=utf-8',
     });
     downloadBlob(blob, buildAgentSessionFileName(messages, resolved));
+};
+
+/* -------------------------------------------------------------------------- */
+/* 反向：导出的 Markdown → 会话消息                                             */
+/* -------------------------------------------------------------------------- */
+
+/** 文件头必须是这一行：别的 Markdown 文件不该被当成会话导入 */
+const EXPORT_HEADER = '# Agent 会话导出';
+
+interface SectionHead {
+    kind: 'user' | 'assistant' | 'tool' | 'compaction';
+    /** 助手消息是否带「（界面提示）」标记 */
+    notice: boolean;
+    /** 工具名（heading 上那段，不含「（失败）」） */
+    label: string;
+    ok: boolean;
+    /** 段落标题里的 HH:mm:ss 换算成当天秒数，用来还原时间戳 */
+    clockSec: number;
+}
+
+interface RawSection extends SectionHead {
+    lines: string[];
+}
+
+const clockSeconds = (h: string, m: string, s: string): number =>
+    Number(h) * 3600 + Number(m) * 60 + Number(s);
+
+/**
+ * 段落标题 → 结构化信息。**序号必须等于 expected**。
+ *
+ * 序号严格递增这一条不是装饰：助手正文或工具返回值本身可能就是 Markdown，
+ * 里面完全可能出现 `## 2. 助手 · 12:00:00` 这样的文字。要求序号连续之后，
+ * 只有真正由导出器写出的下一段会被认作分节标题。
+ */
+const parseSectionHeading = (line: string, expected: number): SectionHead | null => {
+    let m = /^## (\d+)\. 上下文压缩 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    if (m && Number(m[1]) === expected) {
+        return { kind: 'compaction', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+    }
+    m = /^## (\d+)\. 用户 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    if (m && Number(m[1]) === expected) {
+        return { kind: 'user', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+    }
+    m = /^## (\d+)\. 助手（界面提示） · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    if (m && Number(m[1]) === expected) {
+        return { kind: 'assistant', notice: true, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+    }
+    m = /^## (\d+)\. 助手 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    if (m && Number(m[1]) === expected) {
+        return { kind: 'assistant', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+    }
+    m = /^## (\d+)\. 工具 (.+) · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    if (m && Number(m[1]) === expected) {
+        const rawLabel = m[2];
+        const failed = rawLabel.endsWith('（失败）');
+        return {
+            kind: 'tool',
+            notice: false,
+            label: failed ? rawLabel.slice(0, -'（失败）'.length) : rawLabel,
+            ok: !failed,
+            clockSec: clockSeconds(m[3], m[4], m[5]),
+        };
+    }
+    return null;
+};
+
+/** 认得出导出格式的帧头，并把「导出时间」解析成本地 Date；认不出返回 null */
+const parseExportDate = (markdown: string): Date | null => {
+    const m = /^> 导出时间：(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/m.exec(markdown);
+    if (!m) return null;
+    const date = new Date(
+        Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+        Number(m[4]), Number(m[5]), Number(m[6]),
+    );
+    return Number.isNaN(date.getTime()) ? null : date;
+};
+
+/** 去掉正文首尾的空行（段落之间留空是 Markdown 的排版，不属于内容） */
+const trimBlankLines = (text: string): string => text.replace(/^\n+/, '').replace(/\n+$/, '');
+
+/** 引用块逐行去掉一层 `> `；导出器对空行写的是单个 `>` */
+const unquote = (text: string): string =>
+    text.split('\n').map((line) => (line === '>' ? '' : line.startsWith('> ') ? line.slice(2) : line)).join('\n');
+
+/**
+ * 取走段尾的 token 用量行。
+ *
+ * 导出把用量写成 `> token：1 输入 + 2 输出 = 3`（估算值带 `~`）。它是正文
+ * 之后**单独**追加的一块，所以必须从末尾取，不能当成正文的一部分。
+ */
+const takeUsage = (body: string): { body: string; usage?: AiUsage } => {
+    const m = /(?:^|\n\n)> token：(~?)(\d+) 输入 \+ (~?)(\d+) 输出 = (~?)(\d+)$/.exec(body);
+    if (!m) return { body };
+    const usage: AiUsage = {
+        promptTokens: Number(m[2]),
+        completionTokens: Number(m[4]),
+        totalTokens: Number(m[6]),
+        estimated: m[1] === '~' || m[3] === '~' || m[5] === '~',
+    };
+    return { body: body.slice(0, m.index), usage };
+};
+
+/** 非工具消息的推理块在正文**之前** */
+const takeLeadingReasoning = (body: string): { body: string; reasoning?: string } => {
+    const m = /^<details>\n<summary>推理过程<\/summary>\n\n([\s\S]*?)\n\n<\/details>(?:\n\n|$)/.exec(body);
+    if (!m) return { body };
+    return { body: body.slice(m[0].length), reasoning: unquote(m[1]) };
+};
+
+/** 工具消息的推理块在用途之后、脚本之前 */
+const takeTrailingReasoning = (body: string): { body: string; reasoning?: string } => {
+    const m = /(?:^|\n\n)<details>\n<summary>推理过程<\/summary>\n\n([\s\S]*?)\n\n<\/details>$/.exec(body);
+    if (!m) return { body };
+    return { body: body.slice(0, m.index), reasoning: unquote(m[1]) };
+};
+
+/** 产物尾部的「**返回值**」代码块（`text` 围栏） */
+const RESULT_TAIL_RE = /(?:^|\n\n)\*\*返回值\*\*\n\n(`{3,})text\n([\s\S]*?)\n\1$/;
+/** 产物尾部的「**脚本**」代码块（`js` 围栏）；没有脚本的工具不写这一块 */
+const SCRIPT_TAIL_RE = /(?:^|\n\n)\*\*脚本\*\*\n\n(`{3,})js\n([\s\S]*?)\n\1$/;
+
+/** 压缩记录行 → 结构化字段；认不出就退化成整段摘要，不让导入失败 */
+const parseCompactionBody = (body: string): {
+    summary: string;
+    coveredMessages: number;
+    beforeTokens: number;
+    afterTokens: number;
+    overBudget: boolean;
+} => {
+    const m = /^> 已压缩 (\d+) 条（(\d+) → (\d+) token）(，\*\*压缩后仍超预算\*\*)?(?:\n\n([\s\S]*))?$/.exec(body);
+    if (!m) {
+        return { summary: body, coveredMessages: 0, beforeTokens: 0, afterTokens: 0, overBudget: false };
+    }
+    return {
+        summary: (m[5] || '').replace(/\n+$/, ''),
+        coveredMessages: Number(m[1]),
+        beforeTokens: Number(m[2]),
+        afterTokens: Number(m[3]),
+        overBudget: !!m[4],
+    };
+};
+
+const AGENT_TOOL_NAMES = ['js', 'focus', 'tamper', 'storage', 'tokens', 'sandbox'];
+
+/**
+ * 从工具 label 反推工具名。
+ *
+ * 导出只写 label（`sandbox·read` 或 `js`），不写 `message.tool`。能认出来就填上
+ * ——它对继续这轮对话有用（下一轮重建历史时 tool_calls 的 name 取它）。
+ */
+const toolNameFromLabel = (label: string): AgentToolName | undefined => {
+    const head = label.split('·')[0].trim();
+    return AGENT_TOOL_NAMES.includes(head) ? head as AgentToolName : undefined;
+};
+
+/**
+ * 把导出的 Markdown 反向解析成消息列表（顺序与原会话一致）。
+ *
+ * 认不出格式（不是本应用导出的文件）时返回 null：引擎据此报一句可读的错误，
+ * 而不是把一段无关文字变成一个全是垃圾消息的新会话。
+ */
+export const parseAgentSessionMarkdown = (markdown: string): AgentMessage[] | null => {
+    if (typeof markdown !== 'string') return null;
+    const text = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (!text.trimStart().startsWith(EXPORT_HEADER)) return null;
+    const exportDate = parseExportDate(text);
+    if (!exportDate) return null;
+
+    // 1. 切段：标题序号必须连续，正文里的同名文字不会被误当标题
+    const sections: RawSection[] = [];
+    let current: RawSection | null = null;
+    for (const line of text.split('\n')) {
+        const head = parseSectionHeading(line, sections.length + 1);
+        if (head) {
+            current = { ...head, lines: [] };
+            sections.push(current);
+            continue;
+        }
+        if (current) current.lines.push(line);
+    }
+    if (sections.length === 0) return null;
+
+    /*
+     * 2. 时间戳。段落标题只有时刻没有日期，文件头有一次导出日期：
+     * 从最后一段倒着走，越往前只可能越早，遇到时刻"变小"就回退一天。
+     * 不这样做的话，跨午夜的会话在导出件里时间会来回跳，排序也乱。
+     */
+    const stamps: number[] = new Array(sections.length);
+    let cursor = exportDate.getTime();
+    for (let i = sections.length - 1; i >= 0; i -= 1) {
+        const sec = sections[i].clockSec;
+        let at = new Date(
+            exportDate.getFullYear(), exportDate.getMonth(), exportDate.getDate(),
+            Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60,
+        ).getTime();
+        while (at > cursor) at -= 24 * 60 * 60 * 1000;
+        stamps[i] = at;
+        cursor = at;
+    }
+
+    // 3. 逐段还原成 AgentMessage；字段缺省要与导出时的省略一一对应
+    const messages: AgentMessage[] = [];
+    sections.forEach((section, index) => {
+        const at = stamps[index];
+        const body = trimBlankLines(section.lines.join('\n'));
+
+        if (section.kind === 'compaction') {
+            const parsed = parseCompactionBody(body);
+            const compaction: AgentCompaction = {
+                summary: parsed.summary,
+                // 分界线只看它在消息流里的位置，不靠这个锚点（见 splitByCompaction）
+                upTo: '',
+                at,
+                coveredMessages: parsed.coveredMessages,
+                beforeTokens: parsed.beforeTokens,
+                afterTokens: parsed.afterTokens,
+                overBudget: parsed.overBudget,
+            };
+            messages.push({ id: generateId(), role: 'assistant', content: parsed.summary, compaction, at });
+            return;
+        }
+
+        if (section.kind === 'tool') {
+            const noUsage = takeUsage(body);
+            let rest = noUsage.body;
+            let result = '';
+            const resultMatch = RESULT_TAIL_RE.exec(rest);
+            if (resultMatch) {
+                result = resultMatch[2] === '(空)' ? '' : resultMatch[2];
+                rest = rest.slice(0, resultMatch.index);
+            }
+            let script: string | undefined;
+            const scriptMatch = SCRIPT_TAIL_RE.exec(rest);
+            if (scriptMatch) {
+                script = scriptMatch[2];
+                rest = rest.slice(0, scriptMatch.index);
+            }
+            const withReasoning = takeTrailingReasoning(rest);
+            const tool = toolNameFromLabel(section.label);
+            const message: AgentMessage = {
+                id: generateId(),
+                role: 'tool',
+                content: trimBlankLines(withReasoning.body),
+                label: section.label,
+                ok: section.ok,
+                result,
+                at,
+            };
+            if (tool) message.tool = tool;
+            if (withReasoning.reasoning) message.reasoning = withReasoning.reasoning;
+            if (script !== undefined) message.script = script;
+            if (noUsage.usage) message.usage = noUsage.usage;
+            // js 的参数对象只有 code 一个字段：有脚本就能把 callArgs 还原出来
+            if (tool === 'js' && script) message.callArgs = JSON.stringify({ code: script });
+            messages.push(message);
+            return;
+        }
+
+        const noUsage = takeUsage(body);
+        const withReasoning = takeLeadingReasoning(noUsage.body);
+        const content = section.notice
+            ? unquote(trimBlankLines(withReasoning.body))
+            : trimBlankLines(withReasoning.body);
+        const message: AgentMessage = {
+            id: generateId(),
+            role: section.kind,
+            content,
+            at,
+        };
+        if (section.notice) message.notice = true;
+        if (withReasoning.reasoning) message.reasoning = withReasoning.reasoning;
+        if (noUsage.usage) message.usage = noUsage.usage;
+        messages.push(message);
+    });
+    return messages;
 };

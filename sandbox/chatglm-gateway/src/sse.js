@@ -3,7 +3,7 @@
 /**
  * 上游 SSE 解析 + 增量累积器
  *
- * ── 实测的 /chatglm/backend-api/assistant/stream 行为（逐帧核对过） ──────
+ * ── 实测的 /chatglm/agent-api/chat/stream 行为（逐帧核对过） ──────────
  *
  * 1) 帧格式：`data:  {...}\n\n`，冒号后有两个空格；流末尾没有 [DONE]，也没有 event: 行。
  *

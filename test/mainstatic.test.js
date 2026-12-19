@@ -848,6 +848,38 @@ function run() {
         if (/getBounds\(\)/.test(setOpenBody)) {
             orbProblems.push('setOpen 里出现了 getBounds()：从窗口矩形反推球心会让收起后的球漂走');
         }
+        /*
+         * 10) 收起态不可聚焦：否则第一次点击会被系统拿去激活窗口，用户体感是
+         * "点一下选中、点第二下才打开"。展开时才允许聚焦，输入框和 Esc 才拿得到
+         * 键盘。这条是窗口管理器行为，源码断言只是最低限度的防线。
+         */
+        const orbCode = stripLiterals(orbSrc);
+        if (!/focusable:\s*false/.test(orbCode)) {
+            orbProblems.push('球窗口构造时没有 focusable:false —— 收起态第一次点击可能只激活窗口');
+        }
+        if (!/entry\.win\.setFocusable\(true\)/.test(setOpenBody)
+            || !/entry\.win\.setFocusable\(false\)/.test(setOpenBody)) {
+            orbProblems.push('setOpen 没有按展开/收起切换 focusable —— 展开后键盘不可用，或收起后又要二次点击');
+        }
+        /*
+         * 11) 收起态的球置顶，展开后的面板不置顶。
+         *
+         * 球失去置顶会被主窗口盖住，用户重启后直接看不到入口；面板若在展开时
+         * 仍置顶，就是用户明确拒绝的"窗口打开一直在最上层"。两边必须成对断言。
+         */
+        const pinSrc = orbCode.slice(orbCode.indexOf('const pinBallTopmost ='));
+        const pinBody = pinSrc.slice(0, pinSrc.indexOf('\n};'));
+        const pinOffAt = pinBody.indexOf('setAlwaysOnTop(false)');
+        const pinOnAt = pinBody.indexOf('setAlwaysOnTop(true, BALL_TOP_LEVEL)');
+        if (pinOffAt < 0 || pinOnAt < 0 || pinOffAt > pinOnAt) {
+            orbProblems.push('pinBallTopmost 没有按 false→true 重新断言球置顶 —— 收起后的入口会被盖住');
+        }
+        if (!/alwaysOnTop\s*:\s*true/.test(orbCode)) {
+            orbProblems.push('窗口构造参数缺少 alwaysOnTop:true —— 球启动时就会被主窗口盖住');
+        }
+        if (!setOpenBody.includes('if (open) entry.win.setAlwaysOnTop(false)')) {
+            orbProblems.push('setOpen 展开分支没有取消置顶 —— 打开的面板会一直压在其他窗口上面');
+        }
 
         /*
          * 8) 球心的写入口只能有一个。

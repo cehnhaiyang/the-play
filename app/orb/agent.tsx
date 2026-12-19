@@ -11,8 +11,10 @@ import {
     findCookieByKey,
     isFieldRuleDropped,
     isHeaderRuleDropped,
+    loadStr,
     pickJwtCandidates,
     ruleTargetKey,
+    saveStr,
 } from '../../shared/core';
 import {
     agentAction,
@@ -67,7 +69,7 @@ const sessionLabel = (session: AgentSessionMeta): string =>
  * 它们长得完全一样（同级、同权重），写三遍就是三处可能改漏的地方 ——
  * 而漏掉的那一个不会报错，只会在悬停时颜色不一样。
  */
-const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30';
+const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30';
 
 /**
  * 压缩档位候选。
@@ -79,6 +81,17 @@ const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[
  * 不会静默改成别的档位。
  */
 const COMPACT_RATIOS = [0.4, 0.6, 0.8, 1] as const;
+
+/** 展开面板背景不透明度的落盘键 / 范围。0.45 以下浅色底上的深色文字开始难读 */
+const PANEL_ALPHA_KEY = 'agent-panel-alpha';
+const PANEL_ALPHA_MIN = 0.45;
+const PANEL_ALPHA_MAX = 1;
+const PANEL_ALPHA_DEFAULT = 0.97;
+
+const clampPanelAlpha = (value: number): number => {
+    if (!Number.isFinite(value)) return PANEL_ALPHA_DEFAULT;
+    return Math.min(PANEL_ALPHA_MAX, Math.max(PANEL_ALPHA_MIN, value));
+};
 
 /**
  * Agent 球。
@@ -155,7 +168,7 @@ const TabPanel = ({ id, children }: { id: AgentTab; children: ReactNode }) => (
  * 一遍的话，改一次边框色就得改四处 —— 而漏掉的那一处不会有任何提示。
  */
 const Banner = ({ tone, children }: { tone: 'amber' | 'rose'; children: ReactNode }) => (
-    <div className={`shrink-0 border-b px-3 py-1.5 text-[10px] leading-relaxed ${tone === 'rose'
+    <div className={`shrink-0 border-b px-3 py-1.5 text-[11px] leading-relaxed ${tone === 'rose'
         ? 'border-rose-500/30 bg-rose-500/10 text-rose-700'
         : 'border-amber-600/30 bg-amber-500/10 text-amber-700'}`}
     >
@@ -179,6 +192,14 @@ const AgentOrb = () => {
     const [error, setError] = useState('');
     const [connected, setConnected] = useState(true);
     const [tab, setTab] = useState<AgentTab>('chat');
+    /** 面板当前是否展开（主进程布局事件），用来恢复滚动位置 */
+    const [panelOpen, setPanelOpen] = useState(false);
+    /** 展开面板的背景不透明度，用户可调 */
+    const [panelAlpha, setPanelAlpha] = useState(() => (
+        clampPanelAlpha(parseFloat(loadStr(PANEL_ALPHA_KEY, String(PANEL_ALPHA_DEFAULT), '')))
+    ));
+    /** 当前展开的是哪条压缩分界线之前的消息；新压缩换了分界线 id，自然重新收起 */
+    const [historyExpandedFor, setHistoryExpandedFor] = useState<string | null>(null);
 
     /**
      * 正在改名的那条会话 id，以及输入框里的草稿。`null` = 没有在改名。
@@ -189,6 +210,9 @@ const AgentOrb = () => {
      */
     const [renaming, setRenaming] = useState<string | null>(null);
     const [renameDraft, setRenameDraft] = useState('');
+
+    /** 导入导出的 .md 会话文件：隐藏的文件选择框由「导入」按钮触发 */
+    const importInputRef = useRef<HTMLInputElement | null>(null);
 
     /* 篡改规则。**唯一权威在插件**（tamper-get / tamper-set），这里只是它的一个视图 */
     const [rules, setRules] = useState<{ interceptRules: TamperRule[]; requestRules: TamperRule[]; headerRules: HeaderRule[] }>({
@@ -246,12 +270,21 @@ const AgentOrb = () => {
      */
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const stickToBottom = useRef(true);
+    /** 收起前最后看到的滚动位置（离底时用于精确恢复） */
+    const lastScrollTop = useRef(0);
 
     const onScroll = useCallback(() => {
         const box = scrollRef.current;
         if (!box) return;
+        /*
+         * 窗口收起时主进程会把窗口缩到 64×64，滚动容器的高度会先缩到几十像素，
+         * 浏览器随之把 scrollTop 夹到顶部并补一次 scroll 事件。那不是用户滚动，
+         * 不能覆盖收起前的位置。display:none 时 clientHeight 为 0，同样跳过。
+         */
+        if (!panelOpen || box.clientHeight < 120) return;
+        lastScrollTop.current = box.scrollTop;
         stickToBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    }, []);
+    }, [panelOpen]);
 
     /* 桥的连接状态：查一次，之后跟着推送走。理由见 SniffOrb 同名那段 */
     useEffect(() => {
@@ -421,6 +454,31 @@ const AgentOrb = () => {
     }, [act, input]);
 
     /**
+     * 导入导出的 `.md` 会话文件：读文本后交给引擎解析成新会话。
+     *
+     * 解析在引擎（插件）那一侧做 —— 「会话的权威在插件」这条边界不破：
+     * 球只负责把文件内容送过去，导入失败的原因由引擎写进 error 再经快照画出来。
+     * 选完立刻清空 input.value，否则同一个文件选第二次不会触发 change。
+     */
+    const importSessionFile = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        setError('');
+        try {
+            const markdown = await file.text();
+            await act({ type: 'import-session', markdown });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+        }
+    }, [act]);
+
+    const openImportPicker = useCallback(() => {
+        setError('');
+        importInputRef.current?.click();
+    }, []);
+
+    /**
      * 回退到某条消息之前。
      *
      * 把该条的提问填回输入框 —— 用户的意图几乎总是"改一下再问一遍"，
@@ -503,6 +561,75 @@ const AgentOrb = () => {
     const canEdit = state?.canEdit === true;
 
     /*
+     * 上下文边界。
+     *
+     * 引擎只按**最新**一条分界线重建上下文（splitByCompaction），所以分界线
+     * 之前的消息虽然全部保存在对话流里，但不会进下一次请求。把这一段整体
+     * 收起并不挂载 DOM；用户点开后才渲染，避免长历史把面板拖慢。
+     */
+    let lastBoundaryIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i].compaction?.summary) {
+            lastBoundaryIndex = i;
+            break;
+        }
+    }
+    const hiddenMessages = lastBoundaryIndex > 0 ? messages.slice(0, lastBoundaryIndex) : [];
+    const activeMessages = lastBoundaryIndex >= 0 ? messages.slice(lastBoundaryIndex) : messages;
+    const lastBoundaryId = lastBoundaryIndex >= 0 ? messages[lastBoundaryIndex].id : '';
+    const hiddenExpanded = !!lastBoundaryId && historyExpandedFor === lastBoundaryId;
+    const hiddenSummaryCount = hiddenMessages.filter((m) => m.compaction?.summary).length;
+    const activeCount = activeMessages.length;
+    const activeFirstNumber = lastBoundaryIndex >= 0 ? lastBoundaryIndex + 1 : 1;
+    const contextStatus = messages.length === 0
+        ? '将提交 0 条消息'
+        : lastBoundaryIndex >= 0
+            ? activeCount === 1
+                ? `将提交 1 条消息：摘要 #${activeFirstNumber}`
+                : `将提交 ${activeCount} 条消息：摘要 #${activeFirstNumber} + 原文 #${activeFirstNumber + 1}–#${messages.length}`
+            : messages.length === 1
+                ? '将提交 1 条消息：#1'
+                : `将提交 ${messages.length} 条消息：#1–#${messages.length}`;
+
+    const updatePanelAlpha = useCallback((raw: string) => {
+        const next = clampPanelAlpha(parseFloat(raw));
+        setPanelAlpha(next);
+        saveStr(PANEL_ALPHA_KEY, String(next), '');
+    }, []);
+
+    const renderMessage = (message: AgentMessage, index: number) => (
+        <MessageRowMemo
+            key={message.id}
+            number={index + 1}
+            message={message}
+            canEdit={canEdit}
+            onRemove={() => void act({ type: 'remove-message', id: message.id })}
+            onRewind={() => void rewind(message.id)}
+            onRevertCompaction={() => void act({ type: 'revert-compaction', id: message.id })}
+        />
+    );
+
+    /*
+     * 重新展开时恢复滚动位置。
+     *
+     * 面板 DOM 常驻但窗口曾缩成球，浏览器会把滚动容器的 scrollTop 夹掉；
+     * 收起前若在底部，直接回到底部（新消息可能在这期间累积），否则恢复收起前
+     * 的精确位置。放在 layout effect 里，发生绘制之前就位，不会先看到顶部再跳。
+     */
+    useLayoutEffect(() => {
+        if (!panelOpen) return;
+        const restore = () => {
+            const box = scrollRef.current;
+            if (!box) return;
+            box.scrollTop = stickToBottom.current ? box.scrollHeight : lastScrollTop.current;
+        };
+        restore();
+        // 窗口尺寸从球形态恢复成面板可能晚一帧生效，等布局落定后再补一次
+        const raf = window.requestAnimationFrame(restore);
+        return () => window.cancelAnimationFrame(raf);
+    }, [panelOpen]);
+
+    /*
      * 贴底滚动。
      *
      * 用 useLayoutEffect 而不是 useEffect：要在**浏览器绘制之前**把位置定好，
@@ -512,15 +639,16 @@ const AgentOrb = () => {
      * 不会触发这个 effect，那时"贴底"就悄悄失效了。多设一次 scrollTop 没有代价。
      */
     useLayoutEffect(() => {
+        if (!panelOpen) return;
         const box = scrollRef.current;
         if (!box || !stickToBottom.current) return;
         box.scrollTop = box.scrollHeight;
-    }, [messages.length, state?.revision, streaming?.content, streaming?.reasoning]);
+    }, [panelOpen, messages.length, state?.revision, streaming?.content, streaming?.reasoning]);
 
     /*
      * 页签条。
      *
-     * 放在**标题栏下面**而不是塞进标题栏：标题栏只有 440px 宽，五个页签加上
+     * 放在**标题栏下面**而不是塞进标题栏：标题栏宽度有限，五个页签加上
      * 停止/清空/收起会全部挤成单字。独立一行还能给每个页签足够的点击面积。
      *
      * 用**完整**的 tablist 语义（role / aria-selected / 方向键 / roving tabindex）：
@@ -563,7 +691,7 @@ const AgentOrb = () => {
                     tabIndex={tab === entry.id ? 0 : -1}
                     onClick={() => setTab(entry.id)}
                     onKeyDown={onTabKeyDown}
-                    className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${tab === entry.id
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${tab === entry.id
                         ? 'bg-fuchsia-500/15 text-fuchsia-700'
                         : 'text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-700'
                         }`}
@@ -585,7 +713,7 @@ const AgentOrb = () => {
                 <button
                     type="button"
                     onClick={() => void act({ type: 'stop' })}
-                    className="shrink-0 rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-700 transition hover:bg-rose-500/20"
+                    className="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-500/20"
                 >
                     停止
                 </button>
@@ -594,7 +722,7 @@ const AgentOrb = () => {
                 type="button"
                 onClick={() => void act({ type: 'clear' })}
                 disabled={busy || messages.length === 0}
-                className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-700 disabled:opacity-30"
+                className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] text-slate-500 transition hover:text-slate-700 disabled:opacity-30"
             >
                 清空
             </button>
@@ -603,8 +731,8 @@ const AgentOrb = () => {
     /**
      * 会话条：切换 + 新建 / 改名 / 删除。
      *
-     * 放在对话页**消息列表之上**，而不是塞进标题栏：标题栏只有 440px，已经装着
-     * 停止与清空，而这里有一个选择器加三个按钮。
+     * 放在对话页**消息列表之上**，而不是塞进标题栏：标题栏已经装着停止与清空，
+     * 而这里有一个选择器加三个按钮。
      *
      * 切换用原生 `<select>`：它做的就是"选中另一项"，原生控件自带键盘操作、
      * 下拉定位与点击外面收起，自绘要把这些重做一遍而每一处漏掉都不报错。
@@ -632,7 +760,7 @@ const AgentOrb = () => {
                         maxLength={AGENT_SESSION_TITLE_MAX}
                         aria-label="会话名"
                         placeholder="会话名（留空则用第一条提问）"
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[11px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-slate-900/25"
+                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[12px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-slate-900/25"
                     />
                     <button
                         type="button"
@@ -660,7 +788,7 @@ const AgentOrb = () => {
                         disabled={!canEdit}
                         aria-label="切换会话"
                         title={canEdit ? '切换会话' : '运行中不能切换会话'}
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-1 text-[10px] text-slate-700 outline-none focus:border-slate-900/25 disabled:opacity-40"
+                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-slate-900/25 disabled:opacity-40"
                     >
                         {sessions.map((session) => (
                             <option key={session.id} value={session.id}>{sessionLabel(session)}</option>
@@ -711,11 +839,13 @@ const AgentOrb = () => {
                             ? '正在压缩上下文…'
                             : busy
                                 ? '正在执行…'
-                                : `上下文 ${formatTokens(state.usage)}`
+                                : `上下文 ${formatTokens(state.usage)} · 下次 ${activeCount} 条`
             }
             accent="from-fuchsia-500 via-purple-500 to-indigo-500"
             icon={<TerminalIcon className="h-6 w-6" />}
             toolbar={toolbar}
+            panelAlpha={panelAlpha}
+            onOpenChange={setPanelOpen}
         >
             {!connected && (
                 <Banner tone="amber">
@@ -733,6 +863,24 @@ const AgentOrb = () => {
 
             {tabBar}
 
+            <div className="flex shrink-0 items-center gap-2 border-b border-slate-900/[0.07] px-3 py-1 text-[10px] text-slate-500">
+                <span className="shrink-0 font-medium text-slate-600">面板背景</span>
+                <input
+                    type="range"
+                    min={PANEL_ALPHA_MIN}
+                    max={PANEL_ALPHA_MAX}
+                    step={0.05}
+                    value={panelAlpha}
+                    onChange={(e) => updatePanelAlpha(e.target.value)}
+                    aria-label="面板背景不透明度"
+                    title="拖动调节展开面板的背景不透明度"
+                    className="h-1 min-w-24 flex-1 accent-fuchsia-600"
+                />
+                <span className="w-9 shrink-0 text-right font-mono text-[10px] text-slate-500">
+                    {Math.round(panelAlpha * 100)}%
+                </span>
+            </div>
+
             {tab === 'rules' && (
                 <TabPanel id="rules">
                     {/*
@@ -741,7 +889,7 @@ const AgentOrb = () => {
                       提示条与引擎的丢弃判据共用一份（collectDroppedRules）。
                     */}
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
+                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-700">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -753,7 +901,7 @@ const AgentOrb = () => {
             {tab === 'headers' && (
                 <TabPanel id="headers">
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
+                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-700">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -786,22 +934,45 @@ const AgentOrb = () => {
                     className="flex min-h-0 flex-1 flex-col"
                 >
                     {sessionBar}
+                    <div
+                        aria-live="polite"
+                        className={`flex shrink-0 items-center border-b border-slate-900/[0.07] px-3 py-1 text-[10px] ${state?.contextFull ? 'bg-amber-500/10 text-amber-700' : 'bg-slate-900/[0.03] text-slate-500'}`}
+                    >
+                        {contextStatus}
+                    </div>
                     <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                         {messages.length === 0 && !streaming ? (
-                            <p className="p-4 text-[11px] leading-relaxed text-slate-500">
+                            <p className="p-4 text-[12px] leading-relaxed text-slate-500">
                                 在已登录的页面里执行脚本。模型可以直接调用页面自己的函数、读带凭证的
                                 fetch 结果，并在跨页面导航后继续同一轮任务。
                             </p>
                         ) : (
                             <ul className="divide-y divide-slate-900/10">
-                                {messages.map((message) => (
-                                    <MessageRowMemo
-                                        key={message.id}
-                                        message={message}
-                                        canEdit={canEdit}
-                                        onRemove={() => void act({ type: 'remove-message', id: message.id })}
-                                        onRewind={() => void rewind(message.id)}
-                                    />
+                                {hiddenMessages.length > 0 && (
+                                    <li className="bg-slate-900/[0.025] px-3 py-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setHistoryExpandedFor(hiddenExpanded ? null : lastBoundaryId)}
+                                            className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-1 py-1 text-left text-[10px] text-slate-600 transition hover:bg-slate-900/[0.06] hover:text-slate-800"
+                                            title={hiddenExpanded ? '收起分界线之前的消息' : '展开分界线之前的消息'}
+                                        >
+                                            <span className="font-semibold text-slate-700">分界线前消息已收起</span>
+                                            <span className="font-mono text-slate-400">
+                                                #1–#{hiddenMessages.length} · {hiddenMessages.length} 条
+                                            </span>
+                                            {hiddenSummaryCount > 0 && (
+                                                <span className="text-fuchsia-700">含 {hiddenSummaryCount} 次历史压缩摘要</span>
+                                            )}
+                                            <span className="ml-auto shrink-0 rounded-md bg-slate-900/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                                {hiddenExpanded ? '收起' : '展开'}
+                                            </span>
+                                        </button>
+                                    </li>
+                                )}
+                                {hiddenExpanded && hiddenMessages.map((message, index) => renderMessage(message, index))}
+                                {activeMessages.map((message, index) => renderMessage(
+                                    message,
+                                    messages.length - activeMessages.length + index,
                                 ))}
                             </ul>
                         )}
@@ -814,16 +985,17 @@ const AgentOrb = () => {
                     <div className="shrink-0 border-t border-slate-900/10 p-2">
                         {/*
                           次要动作放在输入框上方，不占标题栏。
-                          标题栏只有 440px 宽，塞进「停止 / 压缩 / 导出 /
-                          简洁 / 清空 / 收起」六个按钮会把标签挤到看不见。
+                          标题栏宽有限，塞进「停止 / 压缩 / 导出 /
+                          简洁 / 清空 / 收起」六个按钮会把标签挤到看不见；
+                          排不下时允许换行，而不是被裁掉。
                         */}
-                        <div className="mb-1.5 flex items-center gap-1.5 px-0.5">
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 px-0.5">
                             <button
                                 type="button"
                                 onClick={() => void act({ type: 'compact' })}
                                 disabled={busy || state?.compacting || !state?.canCompact}
-                                title="把分界线之后的旧消息压成摘要（不可逆，但比清空保留更多）"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                title="把分界线之后的完整累积上下文压成摘要；压缩后按档位只保留末尾原文，分界线上可回退"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 {state?.compacting ? '压缩中…' : '压缩上下文'}
                             </button>
@@ -833,7 +1005,7 @@ const AgentOrb = () => {
                                 onClick={() => exportAgentSession(messages)}
                                 disabled={messages.length === 0}
                                 title="导出完整会话（含推理过程）"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 导出
                             </button>
@@ -842,19 +1014,37 @@ const AgentOrb = () => {
                                 onClick={() => exportAgentSession(messages, { includeReasoning: false })}
                                 disabled={messages.length === 0}
                                 title="导出不含推理过程的版本（适合分享）"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
                             >
                                 简洁版
                             </button>
+                            <input
+                                ref={importInputRef}
+                                type="file"
+                                accept=".md,.markdown,text/markdown"
+                                className="hidden"
+                                onChange={(e) => void importSessionFile(e)}
+                            />
+                            <button
+                                type="button"
+                                onClick={openImportPicker}
+                                disabled={!canEdit}
+                                title={canEdit ? '导入导出的 .md 会话文件为新会话' : '运行中不能导入会话'}
+                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                            >
+                                导入
+                            </button>
                             <span
-                                className="ml-auto shrink-0 text-[9px] font-semibold text-slate-500"
-                                title="压缩档位：决定压缩时保留最近多少（1 为全留）"
+                                className="ml-auto shrink-0 text-[10px] font-semibold text-slate-500"
+                                title="压缩档位：压缩后只发送末尾对应比例的原文（0.6 = 只留 40%，1 = 只留摘要）"
                             >
                                 档位
                             </span>
                             {/*
-                              压缩档位：决定"保留最近多少"（0.4 只留四成，1 全留）。
-                              它是**用户的选择**而不是模型能改的东西 —— 压缩不可逆，
+                              压缩档位：只决定压缩后保留末尾多少原文（0.4 留六成、
+                              0.6 留四成、0.8 留两成、1 只留摘要）。摘要器每次都读
+                              分界线之后的完整累积上下文，与档位无关。
+                              它是**用户的选择**而不是模型能改的东西 —— 压缩会改写上下文，
                               留多少该由人定。所以按钮放在这里而不是让模型调。
                             */}
                             {COMPACT_RATIOS.map((ratio) => (
@@ -863,7 +1053,7 @@ const AgentOrb = () => {
                                     type="button"
                                     onClick={() => void act({ type: 'set-compact-ratio', ratio })}
                                     disabled={busy || state?.compacting}
-                                    className={`shrink-0 rounded-lg px-1.5 py-0.5 text-[9px] font-medium transition disabled:opacity-30 ${state?.compactRatio === ratio
+                                    className={`shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-medium transition disabled:opacity-30 ${state?.compactRatio === ratio
                                         ? 'bg-fuchsia-500/15 text-fuchsia-700'
                                         : 'text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700'
                                         }`}
@@ -887,13 +1077,13 @@ const AgentOrb = () => {
                                 rows={2}
                                 placeholder="Enter 发送，Shift+Enter 换行"
                                 disabled={busy || state?.contextFull}
-                                className="min-h-0 flex-1 resize-none rounded-xl border border-slate-900/10 bg-slate-900/[0.05] px-3 py-2 font-mono text-[12px] leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-900/25 focus:bg-slate-900/[0.08] disabled:opacity-50"
+                                className="min-h-0 flex-1 resize-none rounded-xl border border-slate-900/10 bg-slate-900/[0.05] px-3 py-2 font-mono text-[13px] leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-900/25 focus:bg-slate-900/[0.08] disabled:opacity-50"
                             />
                             <button
                                 type="button"
                                 onClick={send}
                                 disabled={busy || !input.trim() || state?.contextFull}
-                                className="shrink-0 rounded-xl bg-indigo-500 px-3.5 py-2.5 text-[12px] font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                                className="shrink-0 rounded-xl bg-indigo-500 px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
                             >
                                 发送
                             </button>
@@ -931,7 +1121,7 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
     if (save === null || !visible) return null;
 
     return (
-        <p className={`mt-2 text-[9px] ${save.ok ? 'text-emerald-600/70' : 'text-rose-700'}`}>
+        <p className={`mt-2 text-[10px] ${save.ok ? 'text-emerald-600/70' : 'text-rose-700'}`}>
             {save.ok
                 ? '已保存并对当前页面生效。'
                 : '规则已对当前页面生效，但写入本地存储失败（配额可能已满）—— 重启浏览器后会丢失。'}
@@ -951,15 +1141,19 @@ const bodyTone = (message: AgentMessage): string => {
 };
 
 const MessageRow = ({
+    number,
     message,
     canEdit,
     onRemove,
     onRewind,
+    onRevertCompaction,
 }: {
+    number: number;
     message: AgentMessage;
     canEdit: boolean;
     onRemove: () => void;
     onRewind: () => void;
+    onRevertCompaction: () => void;
 }) => {
     const [expanded, setExpanded] = useState(false);
 
@@ -1030,23 +1224,41 @@ const MessageRow = ({
 
     /* 压缩分界线单独画：它既不是模型说的话也不是用户的提问 */
     if (message.compaction) {
+        const compaction = message.compaction;
         return (
-            <li className="bg-slate-900/[0.04] px-3 py-2">
+            <li className="border-y border-fuchsia-500/15 bg-fuchsia-500/[0.045] px-3.5 py-2.5">
                 <div className="mb-1 flex items-center gap-2">
-                    <span className="h-px flex-1 bg-slate-900/10" />
-                    <span className="text-[9px] text-slate-500">上下文已压缩</span>
-                    <span className="h-px flex-1 bg-slate-900/10" />
+                    <span className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fuchsia-700">
+                        #{number}
+                    </span>
+                    <span className="h-px flex-1 bg-fuchsia-500/20" />
+                    <span className="text-[10px] font-semibold text-fuchsia-700">上下文已压缩</span>
+                    <span className="h-px flex-1 bg-fuchsia-500/20" />
                 </div>
-                <button
-                    type="button"
-                    onClick={() => setExpanded((v) => !v)}
-                    className="text-[9px] text-slate-500 hover:text-slate-700"
-                >
-                    {expanded ? '收起摘要' : '查看摘要'}
-                </button>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-500">
+                    <span>已压缩 {compaction.coveredMessages} 条</span>
+                    <span className="font-mono">{compaction.beforeTokens} → {compaction.afterTokens} tok</span>
+                    {compaction.overBudget && <span className="font-semibold text-amber-700">压缩后仍超预算</span>}
+                    <button
+                        type="button"
+                        onClick={() => setExpanded((v) => !v)}
+                        className="font-medium text-fuchsia-700 transition hover:text-fuchsia-900"
+                    >
+                        {expanded ? '收起摘要' : '查看摘要'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onRevertCompaction}
+                        disabled={!canEdit}
+                        title={canEdit ? '回退这次及之后的压缩，保留全部消息' : '运行中或压缩中不能回退压缩'}
+                        className="font-medium text-amber-700 transition hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                        回退
+                    </button>
+                </div>
                 {expanded && (
-                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[9px] leading-relaxed text-slate-500">
-                        {message.compaction.summary}
+                    <pre className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/60 p-2 font-mono text-[10px] leading-relaxed text-slate-600">
+                        {compaction.summary}
                     </pre>
                 )}
             </li>
@@ -1054,13 +1266,14 @@ const MessageRow = ({
     }
 
     return (
-        <li className="group px-3 py-2">
+        <li className="group px-3.5 py-2.5">
             <div className="mb-0.5 flex items-center gap-1.5">
-                <span className={`rounded px-1 py-0.5 font-mono text-[9px] ${message.notice ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
+                <span className="font-mono text-[10px] text-slate-400">#{number}</span>
+                <span className={`rounded px-1 py-0.5 font-mono text-[10px] ${message.notice ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
                     {badge}
                 </span>
                 {message.usage && (
-                    <span className="font-mono text-[9px] text-slate-400">
+                    <span className="font-mono text-[10px] text-slate-400">
                         {message.usage.totalTokens} tok
                     </span>
                 )}
@@ -1068,7 +1281,7 @@ const MessageRow = ({
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="ml-auto text-[9px] text-slate-500 hover:text-slate-700"
+                        className="ml-auto text-[10px] text-slate-500 hover:text-slate-700"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
@@ -1084,7 +1297,7 @@ const MessageRow = ({
                         type="button"
                         onClick={onCopy}
                         title="复制这条的完整内容"
-                        className="text-[9px] text-slate-500 hover:text-sky-700"
+                        className="text-[10px] text-slate-500 hover:text-sky-700"
                     >
                         {copied ? '已复制' : '复制'}
                     </button>
@@ -1100,7 +1313,7 @@ const MessageRow = ({
                             type="button"
                             onClick={onRewind}
                             title="回退到这条之前（这条及之后的全部移除），提问会填回输入框"
-                            className="text-[9px] text-slate-500 hover:text-amber-700"
+                            className="text-[10px] text-slate-500 hover:text-amber-700"
                         >
                             回退
                         </button>
@@ -1108,7 +1321,7 @@ const MessageRow = ({
                             type="button"
                             onClick={onRemove}
                             title="只删这一条"
-                            className="text-[9px] text-slate-500 hover:text-rose-700"
+                            className="text-[10px] text-slate-500 hover:text-rose-700"
                         >
                             删除
                         </button>
@@ -1123,23 +1336,23 @@ const MessageRow = ({
               助手气泡没有 intent 与脚本，于是自然退化成「推理 → 正文」。
             */}
             {intent && (
-                <p className="mb-1 text-[10px] leading-relaxed text-slate-600">{intent}</p>
+                <p className="mb-1 text-[11px] leading-relaxed text-slate-600">{intent}</p>
             )}
 
             {message.reasoning && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
+                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[11px] leading-relaxed text-slate-500">
                     {message.reasoning}
                 </pre>
             )}
 
             {message.script && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-slate-500">
+                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[11px] leading-relaxed text-slate-500">
                     {message.script}
                 </pre>
             )}
 
             {shown && (
-                <pre className={`whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed ${tone}`}>
+                <pre className={`whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed ${tone}`}>
                     {shown}
                 </pre>
             )}
@@ -1159,10 +1372,10 @@ const MessageRow = ({
  *
  * ## 为什么逐字段比
  *
- * 判据就是"这一行画了什么"：徽标取 notice / label / tool / role，语气取 role 与 ok，
- * 正文取 result（工具）或 content，另有推理、脚本、用量、压缩摘要。
- * **改这一行的渲染就要同步改这里** —— 少比一个字段，那一栏此后就再也不会更新，
- * 而界面不会报错。
+ * 判据就是"这一行画了什么"：行号、徽标取 notice / label / tool / role，语气取
+ * role 与 ok，正文取 result（工具）或 content，另有推理、脚本、用量、压缩摘要
+ * 与压缩统计（条数 / token / 是否超预算）。**改这一行的渲染就要同步改这里** ——
+ * 少比一个字段，那一栏此后就再也不会更新，而界面不会报错。
  */
 const sameAgentRow = (a: AgentMessage, b: AgentMessage): boolean =>
     a.id === b.id
@@ -1176,7 +1389,11 @@ const sameAgentRow = (a: AgentMessage, b: AgentMessage): boolean =>
     && a.reasoning === b.reasoning
     && a.script === b.script
     && a.usage?.totalTokens === b.usage?.totalTokens
-    && a.compaction?.summary === b.compaction?.summary;
+    && a.compaction?.summary === b.compaction?.summary
+    && a.compaction?.coveredMessages === b.compaction?.coveredMessages
+    && a.compaction?.beforeTokens === b.compaction?.beforeTokens
+    && a.compaction?.afterTokens === b.compaction?.afterTokens
+    && a.compaction?.overBudget === b.compaction?.overBudget;
 
 /*
  * memo 的比较函数不能省：父组件每次渲染都会新建 onRemove / onRewind 两个箭头
@@ -1184,7 +1401,9 @@ const sameAgentRow = (a: AgentMessage, b: AgentMessage): boolean =>
  * 所以比 canEdit 与上面那几个字段就够了：它们没变，这一行画出来就没变。
  */
 const MessageRowMemo = memo(MessageRow, (prev, next) => (
-    prev.canEdit === next.canEdit && sameAgentRow(prev.message, next.message)
+    prev.number === next.number
+    && prev.canEdit === next.canEdit
+    && sameAgentRow(prev.message, next.message)
 ));
 
 /**
@@ -1198,12 +1417,12 @@ const MessageRowMemo = memo(MessageRow, (prev, next) => (
 const StreamingBubble = memo(({ content, reasoning }: { content: string; reasoning: string }) => (
     <div className="border-t border-slate-900/10 px-3 py-2">
         {reasoning && (
-            <pre className="mb-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-slate-500">
+            <pre className="mb-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-500">
                 {reasoning}
             </pre>
         )}
         {content && (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-700">
+            <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-700">
                 {content}
             </pre>
         )}
@@ -1262,7 +1481,7 @@ const FieldInput = ({
     tone?: string;
 }) => (
     <label className="block min-w-0">
-        <span className="mb-0.5 block text-[9px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
+        <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
         <input
             value={value}
             placeholder={placeholder}
@@ -1270,7 +1489,7 @@ const FieldInput = ({
             spellCheck={false}
             className={`w-full rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 font-mono text-[10px] outline-none transition focus:border-slate-900/25 ${tone || 'text-slate-800'}`}
         />
-        {hint && <span className="mt-0.5 block truncate text-[9px] text-slate-400">{hint}</span>}
+        {hint && <span className="mt-0.5 block truncate text-[10px] text-slate-400">{hint}</span>}
     </label>
 );
 
@@ -1299,7 +1518,7 @@ const RuleSection = ({
             <div className="mb-1.5 flex items-start justify-between gap-2">
                 <div className="min-w-0">
                     <h4 className={`text-[11px] font-bold ${tone}`}>{title}</h4>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-400">{desc}</p>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">{desc}</p>
                 </div>
                 <button
                     type="button"
@@ -1326,16 +1545,16 @@ const RuleSection = ({
                                     onChange={(event) => update(index, 'enabled', event.target.checked)}
                                     className="h-3 w-3 accent-fuchsia-400"
                                 />
-                                <span className="text-[9px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
+                                <span className="text-[10px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isFieldRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/15 px-1 text-[9px] text-amber-700" title="目标键为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700" title="目标键为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(rules.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
+                                    className="ml-auto shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
                                 >
                                     删除
                                 </button>
@@ -1378,7 +1597,7 @@ const RulesTab = ({
           能力边界必须写出来。不写的话，用户遇到"改了没反应"会一直以为
           是自己规则写错了，而真正的原因在架构上（钩子只装在页面主世界）。
         */}
-        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[9px] leading-relaxed text-slate-500">
+        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[10px] leading-relaxed text-slate-500">
             规则作用于<strong className="text-slate-600">当前页面的 JS</strong>（XHR / fetch / 存储）。
             以下不生效：Web Worker / Service Worker 内部解析、跨域 iframe 内的请求、
             页面在注入前就存下了 <code className="text-slate-600">JSON.parse</code> 引用、WASM 解析。
@@ -1432,7 +1651,7 @@ const HeadersTab = ({
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                     <h4 className="text-[11px] font-bold text-amber-700">请求头注入</h4>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-slate-400">
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
                         修改或注入 HTTP Request Headers，例如 Authorization、User-Agent。
                         <strong className="text-slate-600"> 值留空表示删除该请求头。</strong>
                     </p>
@@ -1462,16 +1681,16 @@ const HeadersTab = ({
                                     onChange={(event) => update(index, 'enabled', event.target.checked)}
                                     className="h-3 w-3 accent-amber-400"
                                 />
-                                <span className="text-[9px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
+                                <span className="text-[10px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isHeaderRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/15 px-1 text-[9px] text-amber-700" title="Header 名为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700" title="Header 名为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(headers.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
+                                    className="ml-auto shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
                                 >
                                     删除
                                 </button>
@@ -1604,7 +1823,7 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
     return (
         <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-                <p className="text-[9px] leading-relaxed text-slate-400">
+                <p className="text-[10px] leading-relaxed text-slate-400">
                     改完即时生效。这里显示的是<strong className="text-slate-600">真实值</strong>，
                     页面 JS 读到的可能被规则改写。
                 </p>
@@ -1619,7 +1838,7 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
             </div>
 
             {error && (
-                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[9px] text-rose-700">
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[10px] text-rose-700">
                     <span className="min-w-0">{error}</span>
                     <button type="button" onClick={() => setError('')} className="shrink-0 text-rose-700/70 hover:text-rose-900">关闭</button>
                 </div>
@@ -1691,12 +1910,12 @@ const StorageGroup = ({
             >
                 <span className="text-[10px] text-slate-600">{expanded ? '▾' : '▸'}</span>
                 <span className="text-[11px] text-slate-700">{title}</span>
-                <span className="ml-auto font-mono text-[9px] text-slate-400">{keys.length}</span>
+                <span className="ml-auto font-mono text-[10px] text-slate-400">{keys.length}</span>
             </button>
 
             {expanded && (
                 keys.length === 0 ? (
-                    <p className="border-t border-slate-900/10 px-2 py-1.5 text-[9px] text-slate-400">没有数据。</p>
+                    <p className="border-t border-slate-900/10 px-2 py-1.5 text-[10px] text-slate-400">没有数据。</p>
                 ) : (
                     <ul className="divide-y divide-slate-900/10 border-t border-slate-900/10">
                         {keys.map((key) => (
@@ -1753,7 +1972,7 @@ const StorageRow = ({
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="shrink-0 text-[9px] text-slate-400 transition hover:text-slate-700"
+                        className="shrink-0 text-[10px] text-slate-400 transition hover:text-slate-700"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
@@ -1761,7 +1980,7 @@ const StorageRow = ({
                 <button
                     type="button"
                     onClick={() => onDelete(name)}
-                    className="shrink-0 text-[9px] text-slate-400 transition hover:text-rose-700"
+                    className="shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
                 >
                     删除
                 </button>
@@ -1859,7 +2078,7 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
     return (
         <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-                <label className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Encoded Token</label>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Encoded Token</label>
                 <button
                     type="button"
                     onClick={() => void findJwt()}
@@ -1879,11 +2098,11 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
             />
 
             {searchHint && (
-                <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[9px] text-slate-600">{searchHint}</div>
+                <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[10px] text-slate-600">{searchHint}</div>
             )}
 
             {decoded?.error && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[9px] text-amber-700">
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-700">
                     无法解析：{decoded.error}
                 </div>
             )}
@@ -1892,7 +2111,7 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
             <JwtPanel title="Header" tone="text-rose-700" content={decoded?.header || '// Header info'} />
             <JwtPanel title="Payload" tone="text-violet-300" content={decoded?.payload || '// Payload data'} />
 
-            <p className="text-[9px] leading-relaxed text-slate-400">
+            <p className="text-[10px] leading-relaxed text-slate-400">
                 只做解码。改 payload 会让签名失效（签名覆盖的正是 payload），
                 这类改写请让 Agent 用 <code className="font-mono">tokens</code> 工具做。
             </p>
@@ -1902,7 +2121,7 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
 
 const JwtPanel = ({ title, tone, content }: { title: string; tone: string; content: string }) => (
     <div className="flex flex-col gap-1">
-        <label className={`text-[9px] font-bold uppercase tracking-wider ${tone}`}>{title}</label>
+        <label className={`text-[10px] font-bold uppercase tracking-wider ${tone}`}>{title}</label>
         <div className="max-h-40 overflow-auto rounded-lg border border-slate-900/10 bg-slate-900/[0.04] p-2">
             <pre className={`whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed ${tone}`}>{content}</pre>
         </div>

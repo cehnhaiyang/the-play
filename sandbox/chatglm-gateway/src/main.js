@@ -11,7 +11,7 @@ const { loadConfig } = require('./config');
 const { AuthManager } = require('./auth');
 const { createLogger, startGateway } = require('./app');
 
-const CHAT_PATH = '/chatglm/backend-api/assistant/stream';
+const CHAT_PATH = '/chatglm/agent-api/chat/stream';
 
 async function serveDirect() {
   const config = loadConfig();

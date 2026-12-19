@@ -12,8 +12,7 @@
  *      `outerHeight - innerHeight` 才看得出来。
  *   2. **不可缩放**：用户把球拉成长方形之后，里面的圆不是被裁就是留白。
  *      `resizable:false` 是否真的生效只能问 `isResizable()`。
- *   3. **置顶**：`setAlwaysOnTop` 的返回值只说明"调用没报错"，
- *      不说明系统真的把它置于顶层。只能问 `isAlwaysOnTop()`。
+ *   3. **展开的面板不置顶**：收起态的球要压住普通窗口，展开后则回到普通窗口。
  *   4. **面板能缩放且尺寸记得住**：`setBounds` 的返回值同样是"没报错"，
  *      而"收起再展开尺寸还在不在"只有回读 `bounds` 才知道 ——
  *      这一条曾经整个不存在（尺寸是常量），靠源码审查看不出来。
@@ -82,23 +81,17 @@ const main = async () => {
             `边框开销 宽 ${borderW} 高 ${borderH}`);
         check('不可缩放（resizable:false 生效）', info?.isResizable === false,
             `isResizable=${info?.isResizable}`);
-        check('置顶（alwaysOnTop 生效）', info?.isAlwaysOnTop === true,
+        check('收起态置顶', info?.isAlwaysOnTop === true,
             `isAlwaysOnTop=${info?.isAlwaysOnTop}`);
         check('折叠态尺寸是 64x64', info?.bounds?.width === 64 && info?.bounds?.height === 64,
             `${info?.bounds?.width}x${info?.bounds?.height}`);
         check('窗口可见', info?.isVisible === true, `isVisible=${info?.isVisible}`);
 
-        /*
-         * 展开之后**仍然**置顶。
-         *
-         * 这一条单独存在，是因为"折叠态置顶"曾经是真的、"展开态置顶"是假的：
-         * setOpen 里写着 `setAlwaysOnTop(!open)`，展开时主动把置顶取消了。
-         * 只测折叠态的检查永远发现不了它 —— 而用户看到的就是"球不在最上层"。
-         */
+        /* 展开之后同样不置顶 */
         await page.evaluate('window.orbApi.setOpen(true)');
         await sleep(600);
         const opened = await page.evaluate('window.orbApi.windowInfo()');
-        check('展开态仍然置顶', opened?.isAlwaysOnTop === true,
+        check('展开态不置顶', opened?.isAlwaysOnTop === false,
             `isAlwaysOnTop=${opened?.isAlwaysOnTop}`);
         check('展开态尺寸是面板尺寸', opened?.bounds?.width > 64 && opened?.bounds?.height > 64,
             `${opened?.bounds?.width}x${opened?.bounds?.height}`);
@@ -157,7 +150,7 @@ const main = async () => {
         await page.evaluate('window.orbApi.setOpen(false)');
         await sleep(600);
         const closed = await page.evaluate('window.orbApi.windowInfo()');
-        check('收起后回到 64x64 且仍置顶',
+        check('收起后回到 64x64 且恢复置顶',
             closed?.bounds?.width === 64 && closed?.bounds?.height === 64 && closed?.isAlwaysOnTop === true,
             `${closed?.bounds?.width}x${closed?.bounds?.height} topmost=${closed?.isAlwaysOnTop}`);
 

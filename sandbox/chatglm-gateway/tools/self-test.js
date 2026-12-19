@@ -209,6 +209,33 @@ check('模型名 → 上游模型 + reasoning_effort', () => {
   assert.strictEqual(resolveModel('glm-5.4-fast', cfg, 'max').reasoningEffort, 'max');
 });
 
+check('默认走 chat/stream（网页端才看得到正文的那条线）', () => {
+  assert.strictEqual(cfg.upstream.chatPath, '/chatglm/agent-api/chat/stream');
+  const { CHAT_PATH } = require(path.join(SRC, 'upstream'));
+  assert.strictEqual(CHAT_PATH, '/chatglm/agent-api/chat/stream');
+});
+
+check('思考内容默认开启（includeReasoning）', () => {
+  assert.strictEqual(cfg.upstream.includeReasoning, true);
+});
+
+check('默认不复用会话（reuseSession=false → 每轮新建）', () => {
+  assert.strictEqual(cfg.upstream.reuseSession, false);
+  assert.strictEqual(require(path.join(SRC, 'config')).DEFAULTS.upstream.reuseSession, false);
+  // 不复用 + 有历史：conversation_id 为空，历史必须被渲染进 prompt（否则会丢上下文）
+  const built = T.buildUpstreamPayload({
+    messages: T.normalizeMessages([
+      { role: 'user', content: '我叫小明' },
+      { role: 'assistant', content: '好的' },
+      { role: 'user', content: '我叫什么' },
+    ]),
+    conversation: '', model: 'glm-5.4', assistantId: 'A', reasoningEffort: 'high',
+  });
+  assert.strictEqual(built.payload.conversation_id, '');
+  assert.strictEqual(built.injected, true);
+  assert.ok(built.prompt.includes('用户：我叫小明'));
+});
+
 process.stdout.write('\n── 5. 会话映射 ────────────────────────────────────────────────────\n');
 
 const tmpFile = path.resolve(__dirname, '..', 'data', '.selftest-sessions.json');

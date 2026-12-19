@@ -14,7 +14,12 @@ import type {
     SandboxRequest,
     SandboxResult,
 } from '../../../shared/meta';
-import { AGENT_SESSION_TITLE_MAX, agentSessionTitle, generateId } from '../../../shared/core';
+import {
+    AGENT_SESSION_TITLE_MAX,
+    agentSessionTitle,
+    generateId,
+    parseAgentSessionMarkdown,
+} from '../../../shared/core';
 import type { AgentHost } from './host';
 import {
     COMPACT_PREFIX,
@@ -26,11 +31,9 @@ import {
     LEGACY_MESSAGES_STORE_KEY,
     MAX_PROTOCOL_ERRORS,
     MAX_SESSIONS,
-    MESSAGES_STORE_MAX,
     SESSIONS_STORE_KEY,
-    STORE_BUDGET_MESSAGES,
     SYSTEM_PROMPT,
-    compactCoverCount,
+    compactDropCount,
     contextFullMessage,
     requestTokensOf,
     sessionMessagesKey,
@@ -46,7 +49,7 @@ import {
     sumUsage,
     toolObservation,
 } from './transcript';
-import { asString, errorText, keepReasoning, trimToBudget } from './text';
+import { asString, errorText, keepReasoning } from './text';
 import {
     buildScriptSource,
     extractCalls,
@@ -241,10 +244,12 @@ export class AgentEngine {
         stop: () => this.stop(),
         clear: () => this.clear(),
         newSession: () => this.newSession(),
+        importSession: (markdown) => this.importSession(markdown),
         switchSession: (id) => this.switchSession(id),
         renameSession: (id, title) => this.renameSession(id, title),
         deleteSession: (id) => this.deleteSession(id),
         removeMessage: (id) => this.removeMessage(id),
+        revertCompaction: (id) => this.revertCompaction(id),
         rewindTo: (id) => this.rewindTo(id),
         compact: () => this.compact(),
         setCompactRatio: (ratio) => this.setCompactRatio(ratio),
@@ -393,7 +398,7 @@ export class AgentEngine {
             canEdit: !this.locked(),
             usage,
             contextFull: contextTokens >= CONTEXT_LIMIT_TOKENS,
-            canCompact: compactCoverCount(splitByCompaction(this.messages).messages.length, this.compactRatio) >= 1,
+            canCompact: compactDropCount(splitByCompaction(this.messages).messages.length, this.compactRatio) >= 1,
             compacting: this.compacting,
             compactRatio: this.compactRatio,
             actions: this.actions,
@@ -446,10 +451,12 @@ export class AgentEngine {
         void this.writeIndex();
     }
 
-    /** 当前会话的历史落盘。裁剪在这里发生，迁移那条路径用的是同一份逻辑 */
+    /**
+     * 当前会话的历史落盘。**所有消息都保存**：不再按条数或体积裁剪，压缩后被
+     * 分界线盖住的原文、每一次压缩的记录都在盘上，压缩才能被查看与回退。
+     */
     private writeMessages(): Promise<void> {
-        const messages = trimToBudget(this.messages, STORE_BUDGET_MESSAGES).slice(-MESSAGES_STORE_MAX);
-        return this.options.storage.save(sessionMessagesKey(this.activeId), messages).catch(() => undefined);
+        return this.options.storage.save(sessionMessagesKey(this.activeId), this.messages).catch(() => undefined);
     }
 
     /**
@@ -544,6 +551,51 @@ export class AgentEngine {
         this.touchActiveMeta();
         this.error = '';
         this.emit();
+        await this.writeIndex();
+        return true;
+    }
+
+    /**
+     * 把导出的 `.md` 会话文件反向导入成一条新会话并切过去。
+     *
+     * 与 newSession 共用同一条上限与锁：导入也是"新建一条会话"，运行中/压缩中
+     * 换掉当前历史同样会让主循环的结果落到另一条上。
+     *
+     * 解析失败（不是本应用导出的文件）时**不建空会话**：那会多出一条什么也
+     * 没有的记录，而用户看不出是导入失败还是文件本来就是空的。这里只写 error
+     * 并返回 false —— 与其它会话动作同一个回执口径。
+     */
+    private async importSession(markdown: string): Promise<boolean> {
+        if (this.locked()) return false;
+        if (this.sessions.length >= MAX_SESSIONS) {
+            this.error = `最多 ${MAX_SESSIONS} 条会话。要导入请先删掉一条（可以先把它导出成 Markdown）。`;
+            this.emit();
+            return false;
+        }
+        const parsed = parseAgentSessionMarkdown(markdown);
+        if (!parsed || parsed.length === 0) {
+            this.error = '导入失败：这不是「Agent 会话导出」生成的 .md 文件，或其中没有会话记录。';
+            this.emit();
+            return false;
+        }
+        // 外部文件同样是外部输入：过滤一遍，坏记录不得让 hydrate 以后打不开历史
+        const messages = parsed.filter(isStoredMessage);
+        if (messages.length === 0) {
+            this.error = '导入失败：文件里的记录都无法读取。';
+            this.emit();
+            return false;
+        }
+
+        const created = createSessionMeta(Date.now());
+        // 前插：会话列表按 createdAt 倒序，新导入的那条排在最前（同 newSession）
+        this.sessions = [created, ...this.sessions];
+        this.activeId = created.id;
+        this.messages = messages;
+        this.error = '';
+        this.touchActiveMeta();
+        this.emit();
+        // 与 newSession 的差别：新会话不是空的，消息本体也要落盘
+        await this.writeMessages();
         await this.writeIndex();
         return true;
     }
@@ -1167,6 +1219,24 @@ export class AgentEngine {
     }
 
     /**
+     * 回退到某次压缩之前：删掉这条分界线以及它之后的全部压缩分界线，原文消息
+     * 一条不动。
+     *
+     * 只删被点中的那一条而保留更新的分界线与摘要，等于没有回退：新摘要仍带着
+     * 旧结论留在上下文里。所以"回退这次压缩"连同之后的压缩一起撤销；所有原文
+     * 都保存着，上下文会回到上一次压缩（或未压缩）的状态。
+     */
+    private revertCompaction(id: string): void {
+        if (this.locked()) return;
+        const at = this.messages.findIndex((m) => m.id === id && m.compaction);
+        if (at < 0) return;
+        this.messages = this.messages.filter((m, index) => !(index >= at && m.compaction));
+        this.error = '';
+        this.persist();
+        this.emit();
+    }
+
+    /**
      * 回退到某条消息**之前**：这条连同它之后的全部删掉，返回该条的提问原文。
      *
      * 切点就是用户点中的**那一条**，不按轮次往前扩 —— 一轮里的消息本就该能单独
@@ -1199,39 +1269,44 @@ export class AgentEngine {
     /* ---------------------------------------------------------------------- */
 
     /**
-     * 把现存消息（分界线之后的那一段）按当前档位压成结构化摘要。
+     * 把分界线之后的完整累积上下文压成结构化摘要；档位只决定压缩后还保留
+     * 多少尾部原文。
      *
-     * **只由用户手动触发，没有自动压缩。** 压缩是不可逆的历史改写加上一次模型
-     * 调用，这两样代价都不该由程序替他决定。
+     * **只由用户手动触发，没有自动压缩。** 压缩会改写上下文，并多花一次模型
+     * 调用，这两样代价都不该由程序替他决定；原文与压缩记录都保留，可手动回退。
      *
-     * 已有摘要时它作为前缀一起进摘要器：这次覆盖的是"上一次摘要 + 新的一段"，
-     * 所以压第二次不会把第一次的结论丢掉。
+     * 已有摘要时它作为前缀一起进摘要器：这次读入的是"上一次摘要 + 分界线之后
+     * 的全部消息"，所以压第二次不会把第一次的结论丢掉，也不会漏掉上次保留的
+     * 原文与之后新增的消息。
      */
     private async compact(): Promise<AgentCompaction | null> {
         if (this.busy || this.compacting) return null;
 
         const list = this.messages;
         const { messages: live, summary: priorSummary } = splitByCompaction(list);
-        const coverCount = compactCoverCount(live.length, this.compactRatio);
-        if (coverCount < 1) return null;
+        const dropCount = compactDropCount(live.length, this.compactRatio);
+        if (dropCount < 1) return null;
 
-        const covered = live.slice(0, coverCount);
         /*
-         * 空消息不进摘要器，也不计入给用户看的条数。
+         * 分界线的位置与摘要器的输入是两件事，不能再用同一个切片。
          *
-         * 覆盖区**整段**进摘要器，不按体积裁剪：裁掉的那部分既没进摘要、又落在
-         * 分界线之前 —— 等于压缩时静默丢掉一段历史。摘要器装不下就让它失败：
-         * catch 里如实报出，历史一个字不动。
+         * 摘要器要读的是分界线之后的**完整累积上下文**：上一次压缩留下的原文、
+         * 之后继续工作新增的全部消息，一条不漏。这样新摘要才覆盖整个当前上下文，
+         * 而不是只覆盖马上要停止发送的那一段前缀。档位只决定压缩完成后还有多少
+         * 尾部原文继续逐条发送，也就是分界线前移多少条（dropped）。
+         *
+         * 不按体积或空消息裁剪：少送一条，摘要就少一份上下文；摘要器装不下就让
+         * 它失败，catch 里如实报出，历史一个字不动。
          */
-        const summarizable = covered.filter((m) => m.role !== 'tool' || m.result || m.content);
+        const dropped = live.slice(0, dropCount);
 
         /*
          * 刻意不叫 transcript：那是 send() 里"发给模型的本轮上下文"的名字，
          * 而这份是**送进摘要器的历史原文**，两者的生命周期与用途都不同。
          */
         const digest = priorSummary
-            ? [{ role: 'user' as const, content: `${COMPACT_PREFIX}\n${priorSummary}` }, ...summarizable.map(toChatMessage)]
-            : summarizable.map(toChatMessage);
+            ? [{ role: 'user' as const, content: `${COMPACT_PREFIX}\n${priorSummary}` }, ...live.map(toChatMessage)]
+            : live.map(toChatMessage);
 
         this.compacting = true;
         this.error = '';
@@ -1273,12 +1348,13 @@ export class AgentEngine {
             }
 
             const beforeTokens = this.contextOf(list).tokens;
-            const upTo = covered[covered.length - 1].id;
+            const upTo = dropped[dropped.length - 1].id;
             const next: AgentCompaction = {
                 summary,
                 upTo,
                 at: Date.now(),
-                coveredMessages: summarizable.length,
+                // 摘要覆盖的是分界线之后的全部消息；阈值只决定其中多少条不再保留原文
+                coveredMessages: live.length,
                 beforeTokens,
                 afterTokens: 0,
                 overBudget: false,
@@ -1465,12 +1541,22 @@ const isStoredMessage = (value: unknown): value is AgentMessage => {
 /**
  * 一条展示记录 → 发给摘要器的消息。
  *
- * 摘要器要的是**历史原文**，所以这里比 buildTranscript 宽松：工具消息带上它的
- * 结果（那正是最该被概括的部分），而 assistant 的正文原样进。
+ * 摘要器要读的是**完整上下文**，所以这里不能只挑返回值：工具消息的意图、调用参数、
+ * 脚本、成败和返回值全都要进去。原先只给 label + result，摘要器看不到"改了什么"，
+ * 而压缩后原文不再逐条回放，丢掉的字段没有第二次机会补回来。
+ *
+ * 推理与用量不属于发给模型的上下文（buildTranscript 同样不发送、不重放它们），
+ * 因此不在这里重复；provider 侧上下文里没有的东西，也不该由摘要器当成事实来源。
  */
 const toChatMessage = (message: AgentMessage): { role: 'user' | 'assistant'; content: string } => {
     if (message.role === 'user') return { role: 'user', content: message.content };
     if (message.role === 'assistant') return { role: 'assistant', content: message.content };
     const label = message.label || message.tool || '工具';
-    return { role: 'user', content: `[工具 ${label}]\n${message.result || message.content}` };
+    const parts = [`[工具 ${label}]`];
+    if (message.content) parts.push(`意图：\n${message.content}`);
+    if (message.callArgs) parts.push(`调用参数：\n${message.callArgs}`);
+    if (message.script) parts.push(`脚本：\n${message.script}`);
+    if (message.ok !== undefined) parts.push(`结果：${message.ok ? '成功' : '失败'}`);
+    parts.push(`返回值：\n${message.result || '(空)'}`);
+    return { role: 'user', content: parts.join('\n\n') };
 };

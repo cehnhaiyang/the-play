@@ -144,6 +144,13 @@ const restorePlaylist = (): PlaylistState => {
 export const usePlay = (): UsePlayReturn => {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const hlsRef = useRef<Hls | null>(null);
+    /**
+     * 自动起播闸门。进程启动时恢复的播放列表、首屏扫库都会触发媒体加载 effect，
+     * 该 effect 过去无条件 play()，于是应用刚启动就会出声。启动阶段闸门关着，
+     * 用户第一次播放 / 选曲 / 打开新内容后才打开；之后的换源、自动下一首仍照旧
+     * 自动起播。
+     */
+    const autoplayArmedRef = useRef(false);
 
     const [playlist, setPlaylist] = useState<PlaylistState>(restorePlaylist);
 
@@ -186,6 +193,7 @@ export const usePlay = (): UsePlayReturn => {
      */
     const openNewContent = useCallback((files: VideoFile[], currentIndex: number) => {
         const moved = currentIndex !== playlistRef.current.currentIndex;
+        autoplayArmedRef.current = true;
         commitPlaylist({ files, currentIndex });
         const target = files[currentIndex];
         if (!moved || !target || !isSlideshowMedia(target.mediaType)) return;
@@ -325,6 +333,11 @@ export const usePlay = (): UsePlayReturn => {
      * 0×0、clip-path、content-visibility 全都照常起播、照常推进 currentTime。
      */
     const attemptAutoplay = useCallback((video: HTMLVideoElement) => {
+        if (!autoplayArmedRef.current) {
+            // 启动阶段只装载不播放；把装载时挂上的缓冲态收掉，等用户按播放
+            setState(prev => (prev.isBuffering ? { ...prev, isBuffering: false } : prev));
+            return;
+        }
         // 换源会连 src 一起换掉，pause 不会 —— 用它分辨谁接管了这次起播
         const srcAtCall = video.src;
         video.play().catch((err: unknown) => {
@@ -349,6 +362,7 @@ export const usePlay = (): UsePlayReturn => {
 
     // 播放
     const play = useCallback(async () => {
+        autoplayArmedRef.current = true;
         const file = currentFileRef.current;
         // 图集走幻灯片模式：无 video 元素时直接翻转播放态（静态页不算幻灯片）
         if (!videoRef.current) {
@@ -394,6 +408,7 @@ export const usePlay = (): UsePlayReturn => {
             const file = currentFileRef.current;
             const list = playlistRef.current;
             if (!file || !canPlayback(file.mediaType, list.currentIndex, list.files.length)) return false;
+            autoplayArmedRef.current = true;
             setMediaError(null);
             setState(prev => ({ ...prev, isPlaying: !prev.isPlaying }));
             return true;
@@ -578,6 +593,7 @@ export const usePlay = (): UsePlayReturn => {
         const prev = playlistRef.current;
         const len = prev.files.length;
         if (len === 0) return;
+        autoplayArmedRef.current = true;
         const mode = playbackModeRef.current;
         let nextIdx = prev.currentIndex;
 
@@ -633,6 +649,7 @@ export const usePlay = (): UsePlayReturn => {
         const prev = playlistRef.current;
         const len = prev.files.length;
         if (len === 0) return;
+        autoplayArmedRef.current = true;
         const prevIdx = prev.currentIndex <= 0 ? len - 1 : prev.currentIndex - 1;
         if (prevIdx === prev.currentIndex) return;
         commitPlaylist({ ...prev, currentIndex: prevIdx });
@@ -660,6 +677,7 @@ export const usePlay = (): UsePlayReturn => {
         const prev = playlistRef.current;
         if (index < 0 || index >= prev.files.length) return;
         if (index === prev.currentIndex) return;
+        autoplayArmedRef.current = true;
         setMediaError(null);
         commitPlaylist({ ...prev, currentIndex: index });
     }, []);
@@ -1156,7 +1174,11 @@ export const usePlay = (): UsePlayReturn => {
             const validDuration = Number.isNaN(d) ? 0 : Math.max(0, d);
             setState(prev => ({ ...prev, duration: validDuration, isBuffering: false }));
         };
-        const onPlay = () => { setMediaError(null); setState(prev => ({ ...prev, isPlaying: true })); };
+        const onPlay = () => {
+            autoplayArmedRef.current = true;
+            setMediaError(null);
+            setState(prev => ({ ...prev, isPlaying: true }));
+        };
         const onPause = () => setState(prev => ({ ...prev, isPlaying: false }));
         /**
          * 缓冲遮罩要等一等再亮。

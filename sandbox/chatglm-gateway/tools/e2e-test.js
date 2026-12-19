@@ -109,7 +109,7 @@ async function readSse(res, onEvent) {
       process.stdout.write(`      回复="${text.replace(/\s+/g, ' ').slice(0, 60)}"  chunks=${chunks}\n`);
     });
 
-    await t('多轮：第二轮复用 conversation_id 并记得上下文', async () => {
+    await t('多轮：第 2 轮仍记得上下文（每次新城会话，靠历史注入）', async () => {
       const turn = async (messages) => {
         const r = await fetch(`${base}/v1/chat/completions`, {
           method: 'POST',

@@ -8,7 +8,24 @@ const { signHeaders } = require('./sign');
 const { SseSplitter, parseFrame, errorCode, isAuthCode } = require('./sse');
 const { mask, oneLine } = require('./logger');
 
-const CHAT_PATH = '/chatglm/backend-api/assistant/stream';
+const DEFAULT_CHAT_PATH = '/chatglm/agent-api/chat/stream';
+
+/**
+ * 对话端点说明（实测，2026-12）：
+ *
+ *   网页端普通对话：generalStreamMode === 'chat' → chat_mode = main_chat
+ *                   端点 /chatglm/agent-api/chat/stream   ← 网关用这条
+ *   网页端深度思考：generalStreamMode === 'deep_thinking'
+ *                   端点 /chatglm/backend-api/assistant/stream
+ *
+ * 两条线的消息落在不同的库里：
+ *   · chat/stream  建的会话 → page_messages_v2 有内容、detail.latest_message 有内容、
+ *                             列表里 latest_message 也有内容  → 网页端点进去看得到
+ *   · assistant/stream 建的会话 → 上面三个接口全部是空的（标题有、正文读不到）
+ *     实测：网页端自己 deep_thinking 建的会话（6b2114981bb3ace1f2c4a36a）
+ *           在 page_messages_v2 / detail.latest_message 里同样是空的
+ *     → 旧版网关走 assistant/stream，所以「会话在列表里能看到，点进去没内容」
+ */
 
 class UpstreamError extends Error {
   constructor(message, { httpStatus = 0, code = null, body = '' } = {}) {
@@ -27,6 +44,41 @@ function maskHeaders(headers) {
     else out[k] = v;
   }
   return out;
+}
+
+/**
+ * Node 内置 fetch（undici）自己带 headersTimeout / bodyTimeout，默认各 300s，
+ * 也是「空闲」语义。我们的空闲超时默认 180s 比它小 → 通常是我们先触发；
+ * 但如果把 upstream.requestTimeoutMs 调到 300s 以上，undici 会先抛 UND_ERR_BODY_TIMEOUT。
+ * 这里尽力把它的超时关掉（拿得到全局 dispatcher 就换一个无超时的 Agent），
+ * 同时下面还会把 undici 的超时错误也翻译成「空闲超时」，两条路都兜住。
+ */
+let noTimeoutDispatcher;
+function getNoTimeoutDispatcher() {
+  if (noTimeoutDispatcher !== undefined) return noTimeoutDispatcher || undefined;
+  try {
+    const d = globalThis[Symbol.for('undici.globalDispatcher.1')];
+    if (!d || typeof d.constructor !== 'function') { noTimeoutDispatcher = null; return undefined; }
+    const Agent = d.constructor;
+    noTimeoutDispatcher = new Agent({
+      headersTimeout: 0,
+      bodyTimeout: 0,
+      keepAliveTimeout: 30000,
+      keepAliveMaxTimeout: 600000,
+    });
+    return noTimeoutDispatcher;
+  } catch {
+    noTimeoutDispatcher = null;
+    return undefined;
+  }
+}
+
+/** undici 自己抛的超时错误（和我们的空闲超时语义相同，统一翻译） */
+function isUndiciTimeout(err) {
+  if (!err) return false;
+  const code = err.code || (err.cause && err.cause.code) || '';
+  if (code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') return true;
+  return /Body Timeout|Headers Timeout/i.test(String(err.message || ''));
 }
 
 class UpstreamClient {
@@ -71,7 +123,7 @@ class UpstreamClient {
       attempts += 1;
       const token = await this.auth.getAccessToken();
       const headers = await this._headers({ accessToken: token, accept: 'text/event-stream' });
-      const url = this._url(CHAT_PATH);
+      const url = this._url(this.config.upstream.chatPath || DEFAULT_CHAT_PATH);
 
       log('debug', `→ upstream POST ${url}${attempts > 1 ? `（第 ${attempts} 次）` : ''}`);
       log('trace', `  请求头 ${JSON.stringify(maskHeaders(headers))}`);
@@ -83,9 +135,31 @@ class UpstreamClient {
         if (signal.aborted) ac.abort(new Error('client aborted'));
         else signal.addEventListener('abort', onAbort, { once: true });
       }
+
+      // ── 空闲超时（不是总时长上限）─────────────────────────────
+      // 只要上游还在吐内容（think / text 增量，甚至只是一块字节），计时就重置；
+      // 只有在「连续 idleTimeoutMs 一个字节都没来」时才判超时。
+      // 所以模型想很久、一直在出 think 的时候永远不会被误判超时。
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; ac.abort(new Error('upstream timeout')); }, this.config.upstream.requestTimeoutMs);
-      if (typeof timer.unref === 'function') timer.unref();
+      let timer = null;
+      let idleReject = null;
+      let idlePromise = new Promise(() => {});
+      // 语义：空闲超时（不是总时长上限）。可用 upstream.idleTimeoutMs 显式指定，
+      // 没写就沿用老的 upstream.requestTimeoutMs（180000 = 3 分钟）。
+      const idleTimeoutMs = Number(this.config.upstream.idleTimeoutMs ?? this.config.upstream.requestTimeoutMs) || 180000;
+      const clearIdle = () => { if (timer) { clearTimeout(timer); timer = null; } };
+      const touch = () => {
+        clearIdle();
+        idlePromise = new Promise((_resolve, reject) => { idleReject = reject; });
+        idlePromise.catch(() => {});       // 没人 await 时也不报 unhandledRejection
+        timer = setTimeout(() => {
+          timedOut = true;
+          idleReject(new Error('upstream idle timeout'));
+          ac.abort(new Error('upstream idle timeout'));
+        }, idleTimeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      };
+      touch();   // 等响应头这段时间也算「还没来内容」
 
       let res;
       try {
@@ -94,11 +168,13 @@ class UpstreamClient {
           headers,
           body: JSON.stringify(payload),
           signal: ac.signal,
+          ...(getNoTimeoutDispatcher() ? { dispatcher: getNoTimeoutDispatcher() } : {}),
         });
       } catch (err) {
-        clearTimeout(timer);
+        clearIdle();
         if (signal?.aborted) throw Object.assign(new Error('client aborted'), { name: 'AbortError' });
-        if (timedOut) throw new UpstreamError(`上游请求超时（${this.config.upstream.requestTimeoutMs}ms）`);
+        if (timedOut) throw new UpstreamError(`上游空闲超时：等了 ${idleTimeoutMs}ms 还没收到响应头（不是总时长限制）`);
+        if (isUndiciTimeout(err)) throw new UpstreamError(`上游空闲超时：等响应头期间底层连接超时（${err.message}）`);
         throw new UpstreamError(`连接上游失败：${err.message}`);
       }
 
@@ -107,7 +183,7 @@ class UpstreamClient {
 
       if (!res.ok || !isSse) {
         const text = await res.text();
-        clearTimeout(timer);
+        clearIdle();
         const code = errorCode(text) || res.status;
 
         if (isAuthCode(code) && !refreshedOnce) {
@@ -126,15 +202,29 @@ class UpstreamClient {
       log('debug', `← ${res.status} ${contentType}`);
 
       // ── 读流 ────────────────────────────────────────────────
+      // 用 Promise.race 把「等下一块数据」和「空闲计时器」赛跑：
+      // 上游长时间不出字（思考中不发任何帧）时，计时器先到 → 立刻中止并报空闲超时；
+      // 期间只要来一块数据，touch() 就把计时器重置，所以想多久都不会被误判。
       const splitter = new SseSplitter();
       const decoder = new TextDecoder('utf-8');
       let index = 0;
+      let lastFrameAt = Date.now();
+      touch();                     // 响应头到了，重新开始计「空闲」
 
       try {
-        for await (const chunk of res.body) {
-          const text = decoder.decode(chunk, { stream: true });
+        const it = res.body[Symbol.asyncIterator]();
+        for (;;) {
+          // it.next() 的拒绝（含中止后的 AbortError）在这里已经输给了 idlePromise，
+          // 所以挂一个 catch 免得变成 unhandledRejection。
+          const stepPromise = it.next();
+          stepPromise.catch(() => {});
+          const step = await Promise.race([stepPromise, idlePromise]);   // ← 空闲超时在这里生效
+          if (step.done) break;
+          touch();                  // 收到字节 → 空闲计时归零
+          const text = decoder.decode(step.value, { stream: true });
           for (const ev of splitter.push(text)) {
             index += 1;
+            lastFrameAt = Date.now();
             const frame = parseFrame(ev.data);
             if (!frame) {
               log('warn', `  #${String(index).padStart(3, '0')} 无法解析的帧：${oneLine(ev.data, 160)}`);
@@ -148,12 +238,26 @@ class UpstreamClient {
         }
         for (const ev of splitter.flush()) {
           index += 1;
+          lastFrameAt = Date.now();
           const frame = parseFrame(ev.data);
           if (frame) onFrame?.({ index, frame, raw: ev.data });
         }
+      } catch (err) {
+        if (timedOut || isUndiciTimeout(err)) {
+          throw new UpstreamError(
+            `上游空闲超时：连续 ${idleTimeoutMs}ms 没有收到任何新数据（不是总时长限制，`
+            + `只要还在出内容就不会超时）。已收到 ${index} 帧，最后一帧在 ${Date.now() - lastFrameAt}ms 前`,
+          );
+        }
+        throw err;
       } finally {
-        clearTimeout(timer);
+        clearIdle();
         if (signal) signal.removeEventListener('abort', onAbort);
+        if (timedOut) {
+          // 空闲超时：把上游连接收掉，别泄漏 socket / 挂着的读流
+          try { ac.abort(new Error('upstream idle timeout')); } catch { /* ignore */ }
+          try { if (res.body && typeof res.body.cancel === 'function') await res.body.cancel(); } catch { /* ignore */ }
+        }
       }
 
       return { attempts, frames: index };
@@ -267,4 +371,4 @@ class UpstreamClient {
   }
 }
 
-module.exports = { UpstreamClient, UpstreamError, CHAT_PATH, maskHeaders };
+module.exports = { UpstreamClient, UpstreamError, CHAT_PATH: DEFAULT_CHAT_PATH, maskHeaders };

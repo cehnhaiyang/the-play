@@ -8,6 +8,7 @@
     "baseUrl": "https://chatglm.cn",
     "assistantId": "65940acff94777010aa6b796",
     "chatMode": "main_chat",
+    "chatPath": "/chatglm/agent-api/chat/stream",
     "defaultModel": "glm-5.4",
     "defaultReasoningEffort": "high",
     "platform": "pc",
@@ -15,7 +16,8 @@
     "networkSearch": false,
     "injectSystem": true,
     "injectHistory": true,
-    "includeReasoning": false,
+    "reuseSession": false,
+    "includeReasoning": true,
     "requestTimeoutMs": 180000
   },
   "log": {

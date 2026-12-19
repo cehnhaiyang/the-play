@@ -14,19 +14,14 @@
  *   · **不能置顶**。`windows.update` 没有 `alwaysOnTop` 这个字段，
  *     传了直接报 `Unexpected property`。球会被别的窗口盖住。
  *
- * Electron 这边三样都成立：`frame: false` 去掉标题栏，`transparent: true`
- * 让四角真正透明（否则圆角外面是一块方形的底色），`setAlwaysOnTop` 置顶。
+ * Electron 这边 `frame: false` 去掉标题栏，`transparent: true` 让四角真正透明
+ * （否则圆角外面是一块方形的底色）。
  *
- * ## 置顶必须是**常驻**的，展开时也不能取消
+ * ## 收起态的球置顶，展开后的面板不置顶
  *
- * 曾经写成"收起态才置顶，展开成一个面板还压在所有窗口上面很烦人"。那是错的，
- * 而且是实测出来的：置顶窗口（WS_EX_TOPMOST）与普通窗口**不在同一个 Z 序带**里，
- * 一个普通窗口无论怎么点、怎么抢焦点，都盖不住置顶窗口 —— 反过来也一样，
- * 一旦把置顶取消，球立刻掉到**所有**普通窗口下面，而不只是"不再压着别人"。
- *
- * 症状就是"球不在最上层"：桌面上任何窗口（浏览器、资源管理器、甚至被最小化
- * 又恢复的那个）都能把它盖住，而用户点球是点不到的。实测数据：
- * 展开前球心处 `WindowFromPoint` 是球自己，展开后同一个点变成了浏览器窗口。
+ * 收起态的球是入口，主窗口最大化或被其他程序挡住时必须仍然可见，所以置顶。
+ * 展开后的面板是用户正在操作的窗口，不能一直压在别的程序上面，所以取消置顶。
+ * 置顶只允许出现在收起态，不能在 `setOpen` 的展开分支里恢复。
  *
  * ## 每个球一个独立窗口
  *
@@ -84,6 +79,22 @@ const BALL_SIZE = 64;
 /** 展开/收起后重新收敛到工作区时的留白 */
 const MARGIN = 8;
 
+/** 收起态悬浮球所在的置顶层级 */
+const BALL_TOP_LEVEL = 'floating';
+
+/**
+ * 断言收起态的球位于置顶带。
+ *
+ * Electron 的 `setAlwaysOnTop` 在缓存标记已经为 true 时会直接返回；而
+ * `setBounds` 等窗口操作可能让 Windows 已经丢掉 WS_EX_TOPMOST。先 false 再
+ * true 才能保证真的重新调用一次 SetWindowPos。只用于收起态的球。
+ */
+const pinBallTopmost = (win) => {
+    if (win.isDestroyed()) return;
+    win.setAlwaysOnTop(false);
+    win.setAlwaysOnTop(true, BALL_TOP_LEVEL);
+};
+
 const ORB_DEFS = {
     sniff: {
         title: '资源嗅探',
@@ -99,10 +110,10 @@ const ORB_DEFS = {
     },
     agent: {
         title: 'Agent',
-        /** 对话比嗅探列表高：要留出输入框与多轮消息 */
-        panel: { w: 440, h: 640 },
-        /** 比嗅探宽：顶部那排标签页在 360 以下会折成两行 */
-        panelMin: { w: 360, h: 400 },
+        /** 对话比嗅探列表高：要留出输入框、压缩记录与多轮消息 */
+        panel: { w: 520, h: 760 },
+        /** 比嗅探宽：顶部那排标签页在 420 以下会折成两行 */
+        panelMin: { w: 420, h: 480 },
         /** 默认位置：右侧中部偏下。与嗅探球错开，否则两个球完全重叠 */
         defaultCorner: 'right',
     },
@@ -317,13 +328,15 @@ const createOrb = (id) => {
         hasShadow: false,
         show: false,
         /*
-         * 置顶在**构造参数**里给，而不是等 ready-to-show 再调。
+         * 收起态不可聚焦。
          *
-         * 两者差在"球第一次画出来时是不是已经置顶"：构造参数生效于窗口创建，
-         * `showInactive()` 之后不可能出现一帧没置顶的球。等到 ready-to-show
-         * 再调的话，球会先以普通窗口的身份出现、再跳上去 —— 用户看到的是
-         * 球闪一下才到最上层，而且这一帧里点它会被下面的窗口接走。
-         */
+         * false 时窗口不能成为前台窗口，Windows 就不会把"第一次点击"用在
+         * 激活窗口上，点击能直接落到球上打开面板 —— 否则用户体感是第一次
+         * 点击只是选中了球，必须再点第二次。展开时 setOpen 会把它改回 true
+         * 并聚焦，输入框与 Esc 才拿得到键盘。
+        */
+        focusable: false,
+        // 收起态的球是唯一入口，不能被主窗口或其他普通窗口盖住
         alwaysOnTop: true,
         webPreferences: {
             preload: path.join(__dirname, 'orb-preload.js'),
@@ -334,7 +347,7 @@ const createOrb = (id) => {
             /*
              * 关掉后台节流。
              *
-             * 球窗口**从来不被聚焦**（`showInactive()` 起、拖动与点击都不抢焦点），
+             * 收起态的球窗口不被聚焦（`showInactive()` 起、focusable:false），
              * 而 Chromium 的默认节流对"未聚焦/被遮挡"的窗口会把定时器与动画帧
              * 压到 1fps 上下。后果有两个，都直接可见：
              *   · 流式输出时文字一顿一顿地跳（增量按帧合并，而帧被压掉了）；
@@ -354,9 +367,7 @@ const createOrb = (id) => {
 
     win.once('ready-to-show', () => {
         win.showInactive();
-        // 层级名 'floating'：悬浮球要压住普通窗口，但不该压住系统级的东西
-        // （任务栏、输入法候选、UAC 弹窗）。'screen-saver' 那一档会盖住它们。
-        win.setAlwaysOnTop(true, 'floating');
+        pinBallTopmost(win);
     });
 
     win.on('closed', () => {
@@ -417,17 +428,21 @@ const setOpen = (id, open) => {
      */
     const size = open ? (entry.panel = clampPanel(id, entry.panel, area)) : { w: BALL_SIZE, h: BALL_SIZE };
 
-    entry.win.setBounds(frameFor(entry.center, size, area));
-    /*
-     * 改完尺寸**重申一次置顶**，而不是按 open 切换它。
-     *
-     * Windows 上改窗口尺寸会重建非客户区，某些路径下 WS_EX_TOPMOST 会跟着丢
-     * （任务栏挪位、DPI 变化、以及"另一个置顶窗口刚被销毁"时都会触发重排）。
-     * 重申的代价是一次 SetWindowPos，而丢掉的代价是球沉到所有窗口下面 ——
-     * 用户点不到它，也没有任何办法把它叫回来（球没有系统菜单、不在任务栏里）。
-     */
-    entry.win.setAlwaysOnTop(true, 'floating');
     entry.open = open;
+    // 展开后的面板不置顶；必须在 setBounds 和 focus 之前取消
+    if (open) entry.win.setAlwaysOnTop(false);
+
+    // 展开时才能聚焦（输入框 / Esc）；收起时关掉，避免第一次点击被系统用于激活
+    if (open) entry.win.setFocusable(true);
+    entry.win.setBounds(frameFor(entry.center, size, area));
+    if (open) {
+        entry.win.focus();
+    } else {
+        if (entry.win.isFocused()) entry.win.blur();
+        entry.win.setFocusable(false);
+        // 收起回球后恢复置顶，保证入口不被主窗口盖住
+        pinBallTopmost(entry.win);
+    }
 
     entry.win.webContents.send('orb:layout', { open, ballSize: BALL_SIZE });
 };
@@ -517,6 +532,8 @@ const registerDrag = () => {
         if (!entry || !anchor) return;
         entry.center = centerAfterDrag(entry.win.getBounds(), anchor);
         savePositions(id, entry);
+        // 拖动的是收起态的球时，移动窗口可能让系统丢掉置顶，松手补回
+        if (!entry.open) pinBallTopmost(entry.win);
     });
 };
 
@@ -670,7 +687,10 @@ const createOrbs = () => {
 const showOrbs = () => {
     for (const id of ORB_IDS) {
         const entry = orbs.get(id);
-        if (entry) entry.win.showInactive();
+        if (entry) {
+            entry.win.showInactive();
+            if (!entry.open) pinBallTopmost(entry.win);
+        }
         else createOrb(id);
     }
 };
@@ -689,9 +709,8 @@ const entriesForBroadcast = () => [...orbs.entries()].filter(([, entry]) => !ent
 /**
  * 一个球窗口的真实状态。
  *
- * 存在的理由是**让"球是置顶的"这条承诺可验证**：`setAlwaysOnTop` 的返回值
- * 只说明"调用没报错"，不说明系统真的把它置于顶层。要判断只能回头问
- * `isAlwaysOnTop()` —— 而那个 API 只在主进程里。
+ * `isAlwaysOnTop` 用来验证球和面板都**没有**置顶；窗口管理器的状态只能在
+ * 主进程里回读。
  *
  * 同理 `isResizable` / `isMovable`：它们是窗口管理器的实际状态，
  * 渲染层看不到，而"用户把球拉成长方形"这类故障恰恰只能从这里查。

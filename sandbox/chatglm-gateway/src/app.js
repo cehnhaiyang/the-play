@@ -34,8 +34,11 @@ function buildBanner(config, logger, auth) {
     '    · POST  /admin/credentials     更新凭证',
     '    · POST  /admin/refresh         手动刷新令牌',
     '',
-    `  上游       : ${config.upstream.baseUrl}/chatglm/backend-api/assistant/stream`,
+    `  上游       : ${config.upstream.baseUrl}${config.upstream.chatPath || '/chatglm/agent-api/chat/stream'}`,
     `  默认模型   : ${config.upstream.defaultModel}   reasoning_effort=${config.upstream.defaultReasoningEffort}`,
+    `  会话模式   : ${config.upstream.reuseSession === true ? '复用已有会话（指纹命中）' : '每次请求都新建会话（reuseSession=false）'}`,
+    `  空闲超时   : ${Math.round((Number(config.upstream.idleTimeoutMs ?? config.upstream.requestTimeoutMs) || 180000) / 1000)}s`
+      + '（连续这么久没收到任何数据才判超时；还在出内容就不会超时）',
     `  网关鉴权   : ${config.server.apiKey ? '已启用（Authorization: Bearer <apiKey>）' : '未启用（仅本机可访问时建议保持）'}`,
     '',
     '  凭证',

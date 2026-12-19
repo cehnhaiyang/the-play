@@ -133,8 +133,10 @@ export type AgentAction =
     | { type: 'compact' }
     | { type: 'set-compact-ratio'; ratio: number }
     | { type: 'remove-message'; id: string }
+    | { type: 'revert-compaction'; id: string }
     | { type: 'rewind'; id: string }
     | { type: 'new-session' }
+    | { type: 'import-session'; markdown: string }
     | { type: 'switch-session'; id: string }
     | { type: 'rename-session'; id: string; title: string }
     | { type: 'delete-session'; id: string };

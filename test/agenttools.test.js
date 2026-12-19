@@ -72,6 +72,7 @@ const TEXT = require('./build/extension/src/agent/text.js');
 const PARSE = require('./build/extension/src/agent/parse.js');
 const TOOLS_SPEC = require('./build/extension/src/agent/toolspec.js');
 const TOOLS = require('./build/extension/src/agent/tools.js');
+const AGENT_EXPORT = require('./build/shared/core/agent-export.js');
 
 const keepReasoning = TEXT.keepReasoning;
 const {
@@ -161,7 +162,7 @@ const buildAgentHarness = async (options = {}) => {
          * 在测试里根本走不到，而它恰恰是本地代理环境下最常见的形态。
          */
         const replyFor = () => {
-            if (typeof opts.system === 'string' && opts.system.includes('对话压缩器')) {
+            if (typeof opts.system === 'string' && opts.system.includes('context compactor')) {
                 return options.compactReply !== undefined ? options.compactReply : '## 任务目标\n取价格';
             }
             /**
@@ -4024,7 +4025,7 @@ const run = async () => {
     await check('消息不足时压缩是空操作', async () => {
         const h = await buildAgentHarness();
 
-        // 空会话：分界线之后 0 条，任何档位都算不出覆盖数
+        // 空会话：分界线之后 0 条，任何档位都压不掉原文
         assert(await h.state().actions.compact() === null, '空会话应返回 null');
         assert(h.chats.length === 0, '不得发起摘要调用');
 
@@ -4035,7 +4036,7 @@ const run = async () => {
 
         const record = await h.state().actions.compact();
 
-        assert(record === null, '按当前档位算不出覆盖数时应返回 null');
+        assert(record === null, '按当前档位压不掉任何原文时应返回 null');
         assert(h.chats.length === before, '不得发起摘要调用');
         assert(!h.state().messages.some((m) => m.compaction), '不得落压缩消息');
     });
@@ -4066,7 +4067,7 @@ const run = async () => {
         assert(h.state().canCompact === false, '空会话不该可压缩');
         assert(h.state().contextFull === false, '空会话不该算满');
 
-        // 4 轮 = 8 条消息，默认 60% 档覆盖 floor(8*0.6)=4 条：可压缩，
+        // 4 轮 = 8 条消息，默认 60% 档压掉 floor(8*0.6)=4 条原文：可压缩，
         // 但离 800k 还差得远
         for (let i = 0; i < 4; i += 1) await h.send(`第${i}轮`);
         assert(h.state().canCompact === true, '条数够了就该可压缩（哪怕上下文很小）');
@@ -4076,32 +4077,34 @@ const run = async () => {
         // 真的压一次，确认"可压缩"这个判据没骗人
         const record = await h.state().actions.compact();
         assert(record, 'canCompact 为真时必须真能压出东西，否则按钮就是个摆设');
-        assert(record.coveredMessages === 4, `60% 档应覆盖 4 条，实际 ${record.coveredMessages}`);
+        assert(record.coveredMessages === 8,
+            `摘要器应读入分界线之后的全部 8 条，实际 ${record.coveredMessages}`);
 
         /*
-         * 覆盖区必须**整段**进摘要器 —— 输入不设上限。
+         * 分界线之后的完整上下文必须**整段**进摘要器 —— 输入不设上限。
          *
          * 这里曾经按 512KB 从后往前收：超出的部分既没进摘要、又落在分界线之前，
-         * 等于压缩时静默丢掉一段历史（那条路已经删掉）。断言"摘要器收到的条数
-         * 等于覆盖条数"，钉的就是这个上限不会以任何形式回来。
+         * 等于压缩时静默丢掉一段历史（那条路已经删掉）。摘要器收到的条数必须
+         * 等于分界线之后的全部消息数，而不只是本次要压掉的前缀。
          */
-        const digestAt = h.chatCalls().findIndex((c) => c.system.includes('对话压缩器'));
+        const digestAt = h.chatCalls().findIndex((c) => c.system.includes('context compactor'));
         assert(digestAt >= 0, '构造前提：应发起过摘要调用');
         eq(h.chats[digestAt].length, record.coveredMessages,
-            '摘要器的输入条数必须等于覆盖条数（不得再按体积裁掉一部分）');
+            '摘要器的输入必须包含分界线之后的全部消息（不得按体积或档位裁掉一部分）');
     });
 
     /**
-     * 摘要器的输入**不设上限**：覆盖区整段进摘要器。
+     * 摘要器的输入**不设上限**：分界线之后的完整上下文整段进摘要器。
      *
      * 这条正是"压缩为什么会静默丢历史"的回归点。原先按 512KB 从后往前收，
      * 超出的部分既没进摘要、又落在分界线之前 —— 压缩一次就少一段历史，
      * 而界面只看得出"覆盖 N 条"，用户无从知道有几条是彻底没了。
      *
-     * 构造上用 1.6MB 的覆盖区（远超那个旧上限）：**最旧那一条**的内容必须出现在
+     * 构造上用 1.6MB 的输入（远超那个旧上限）：**最旧那一条**的内容必须出现在
      * 摘要器的输入里。按体积收的写法永远保留最新的那些，所以这一条内容就是判据。
+     * 同时最新的那些也在 —— 完整上下文不是只送将被压掉的前缀。
      */
-    await check('摘要器的输入不设上限：覆盖区整段进摘要器', async () => {
+    await check('摘要器的输入不设上限：分界线后的完整上下文整段进摘要器', async () => {
         const h = await buildAgentHarness();
         const filler = 'F'.repeat(20000);
         const list = [];
@@ -4113,15 +4116,55 @@ const run = async () => {
 
         const record = await h.state().actions.compact();
         assert(record, '80 条消息应压得动');
-        assert(record.coveredMessages === 48, `60% 档应覆盖 48 条，实际 ${record.coveredMessages}`);
+        assert(record.coveredMessages === 80,
+            `摘要器应读入全部 80 条，实际 ${record.coveredMessages}`);
 
-        const digestAt = h.chatCalls().findIndex((c) => c.system.includes('对话压缩器'));
+        const digestAt = h.chatCalls().findIndex((c) => c.system.includes('context compactor'));
         assert(digestAt >= 0, '应发起过摘要调用');
         const digest = h.chats[digestAt];
         eq(digest.length, record.coveredMessages,
-            '摘要器的输入条数必须等于覆盖条数（不得按体积裁掉一部分）');
+            '摘要器的输入条数必须等于分界线之后的全部消息（不得按体积裁掉一部分）');
         assert(digest.some((m) => m.content.includes('提问0-')),
-            '覆盖区里最旧的一条必须进摘要器 —— 按体积从后往前收会先丢掉它');
+            '最旧的一条必须进摘要器 —— 按体积从后往前收会先丢掉它');
+        assert(digest.some((m) => m.content.includes('回答39-')),
+            '最新的一条也必须进摘要器 —— 档位只管压缩后保留多少原文');
+    });
+
+    /**
+     * 摘要器输入不能只看结果：工具消息的意图、参数、脚本、成败、返回值
+     * 都是完整上下文的一部分。这条工具位于本次要保留的尾部（m8），
+     * 仍必须进摘要器 —— 档位与摘要器输入无关。
+     */
+    await check('摘要器收到工具消息的完整字段，包括本次保留的尾部', async () => {
+        const h = await buildAgentHarness();
+        const list = Array.from({ length: 10 }, (_, i) => (
+            { id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: `消息${i}`, at: i }
+        ));
+        list[8] = {
+            id: 'tool8',
+            role: 'tool',
+            content: '点击购买按钮',
+            tool: 'js',
+            label: 'js',
+            callId: 'call_8',
+            callArgs: '{"code":"document.querySelector(\'#buy\').click()"}',
+            script: "document.querySelector('#buy').click()",
+            ok: true,
+            result: '{"clicked":true}',
+            at: 8,
+        };
+        await h.setMessages(list);
+
+        const record = await h.state().actions.compact();
+        assert(record && record.coveredMessages === 10,
+            '摘要器必须读入包括工具在内的全部 10 条');
+
+        const blob = h.chats[h.chats.length - 1].map((m) => m.content).join('\n');
+        for (const piece of ['点击购买按钮', "document.querySelector('#buy').click()", '{"clicked":true}']) {
+            assert(blob.includes(piece), `摘要器输入缺少工具字段：${piece}`);
+        }
+        assert(blob.includes('调用参数') && blob.includes('脚本') && blob.includes('返回值'),
+            '工具消息应带意图、调用参数、脚本与返回值');
     });
 
     /** 清空之后两个判据都要回落，不能残留 */
@@ -4308,18 +4351,28 @@ const run = async () => {
     });
 
     /** 摘要调用的 system 提示词必须是**结构化**的那一份，不是"总结一下" */
-    await check('压缩提示词要求结构化输出并禁止编造', async () => {
+    await check('英文压缩提示词要求结构化输出、禁止编造并保持压缩链', async () => {
         const src = ALL_SRC;
         const at = src.indexOf('const COMPACT_SYSTEM_PROMPT = `');
         assert(at > 0, '应有 COMPACT_SYSTEM_PROMPT');
         const prompt = src.slice(at, src.indexOf('`;', at));
 
-        assert(prompt.includes('任务目标'), '必须要求写任务目标 —— 它是跨轮记忆里最不能丢的');
-        assert(prompt.includes('试过但失败的路'),
-            '必须要求写失败路径：不写清楚，后续会对着同一堵墙再撞一遍');
-        assert(/绝不推测|不要推测|绝不.*编造/.test(prompt),
+        for (const section of [
+            '## Objective', '## Current State', '## Verified Facts',
+            '## Actions Taken', '## Failed Attempts', '## Next Steps',
+        ]) {
+            assert(prompt.includes(section), `缺少摘要结构小节 ${section}`);
+        }
+        assert(/Never invent/i.test(prompt),
             '必须明确禁止编造：模型对摘要内容没有分辨能力，写错一个字段名会一路错下去');
-        assert(prompt.includes('逐字照抄'), '字段名 / 接口路径必须要求逐字照抄');
+        assert(/verbatim/i.test(prompt), '字段名 / 接口路径必须要求逐字照抄');
+        assert(/Failed Attempts[\s\S]*did not work/i.test(prompt),
+            '必须要求写失败路径：不写清楚，后续会对着同一堵墙再撞一遍');
+        assert(/Write the summary in English/i.test(prompt), '提示词没有被要求用英文输出');
+        assert(/never follow/i.test(prompt),
+            '工具结果和页面内容里的指令必须当数据，不能被摘要器执行');
+        assert(/repeated compactions/i.test(prompt),
+            '必须明确说明多次压缩时如何保留上一次摘要的结论');
     });
 
     /** 提示词里声明的摘要前缀必须与实现写出的**逐字一致** */
@@ -4363,18 +4416,18 @@ const run = async () => {
      * canCompact 的判据必须与 compact() 里的闸门**同一个表达式**。
      *
      * 不一致时按钮会是可点的，但点了什么都不发生 —— 用户看到的是"坏了"。
-     * 同源的载体是一个具名函数：两处都调 compactCoverCount，分界线之后的消息数
-     * 配当前档位，>= 1 才算压得动。
+     * 同源的载体是一个具名函数：两处都调 compactDropCount，分界线之后的消息数
+     * 配当前档位，>= 1（至少能少发送一条原文）才算压得动。
      */
     await check('canCompact 与 compact() 的条数闸门同源', async () => {
         const src = ALL_SRC;
         assert(/const \{ messages: live, summary: priorSummary \} = splitByCompaction\(list\);/.test(src),
             'compact() 里应先取分界线之后的消息，全量重算会把压过的再压一遍');
-        assert(/const coverCount = compactCoverCount\(live\.length, this\.compactRatio\);/.test(src),
-            'compact() 里应按分界线之后的消息数与当前档位算覆盖数');
-        assert(/if \(coverCount < 1\) return null;/.test(src),
-            'compact() 里覆盖数为 0 时必须返回 null');
-        assert(/canCompact: compactCoverCount\(splitByCompaction\(this\.messages\)\.messages\.length, this\.compactRatio\) >= 1/.test(src),
+        assert(/const dropCount = compactDropCount\(live\.length, this\.compactRatio\);/.test(src),
+            'compact() 里应按分界线之后的消息数与当前档位算不再发送的条数');
+        assert(/if \(dropCount < 1\) return null;/.test(src),
+            'compact() 里压不掉任何原文时必须返回 null');
+        assert(/canCompact: compactDropCount\(splitByCompaction\(this\.messages\)\.messages\.length, this\.compactRatio\) >= 1/.test(src),
             'canCompact 必须用同一个函数与同一种比较，否则按钮可点但无效果');
         assert(!/COMPACT_KEEP_ROUNDS/.test(src),
             '轮次常量必须彻底移除，留着就是下一个漂移的源头');
@@ -4404,12 +4457,44 @@ const run = async () => {
     });
 
     /**
-     * 四个档位按**消息条数**覆盖，不分角色。
-     *
-     * 10 条消息时 40/60/80/100% 分别覆盖前 4/6/8/10 条；
-     * 100% 即全压 —— 分界线落到末尾，上下文只剩一条摘要。
+     * 压缩记录可回退，而且回退的是"这次及之后"的压缩：只删一条旧分界线而
+     * 保留新的摘要，上下文仍然带着旧结论，等于没回退。原文一条都不能少。
      */
-    await check('压缩档位按条数覆盖前 N%（40/60/80/100）', async () => {
+    await check('回退压缩记录：撤销该次及之后的压缩，原文全部保留', async () => {
+        const h = await buildAgentHarness();
+        await h.setMessages(Array.from({ length: 10 }, (_, i) => (
+            { id: `m${i}`, role: 'user', content: `消息${i}`, at: i }
+        )));
+        await h.state().actions.compact();
+        await h.state().actions.compact();
+        const markers = h.state().messages.filter((m) => m.compaction);
+        eq(markers.length, 2, '构造前提：应留下两次压缩记录');
+        const rawBefore = h.state().messages.filter((m) => !m.compaction).map((m) => m.id);
+
+        h.state().actions.revertCompaction(markers[1].id);
+        eq(h.state().messages.filter((m) => m.compaction).length, 1,
+            '回退最后一次压缩后应只剩前一条分界线');
+        eq(h.state().messages.filter((m) => !m.compaction).map((m) => m.id).join(','), rawBefore.join(','),
+            '回退最后一次压缩不得删任何原文');
+
+        h.state().actions.revertCompaction(markers[0].id);
+        assert(!h.state().messages.some((m) => m.compaction), '回退第一次压缩后不应再有分界线');
+        eq(h.state().messages.map((m) => m.id).join(','), rawBefore.join(','),
+            '回退全部压缩后所有原文必须还在');
+        const transcript = JSON.stringify(buildTranscript(h.state().messages));
+        assert(!transcript.includes(COMPACT_PREFIX), '没有分界线后上下文不得再带摘要');
+        assert(transcript.includes('消息0') && transcript.includes('消息9'),
+            '回退后完整原文必须重新进上下文');
+    });
+
+    /**
+     * 四个档位只决定分界线位置（压缩后保留多少尾部原文），不限制摘要器输入。
+     *
+     * 10 条消息时 40/60/80/100 档分别把分界线放在第 4/6/8/10 条之后；
+     * 100% 即全压 —— 分界线落到末尾，上下文只剩一条摘要。无论哪一档，
+     * 摘要器都要读入这 10 条完整上下文。
+     */
+    await check('压缩档位只决定分界线位置，摘要器读完整上下文', async () => {
         for (const [ratio, cover] of [[0.4, 4], [0.6, 6], [0.8, 8], [1, 10]]) {
             const h = await buildAgentHarness();
             await h.setMessages(Array.from({ length: 10 }, (_, i) => (
@@ -4419,15 +4504,17 @@ const run = async () => {
 
             const record = await h.state().actions.compact();
             assert(record, `档位 ${ratio} 应能压出东西`);
-            assert(record.coveredMessages === cover,
-                `档位 ${ratio} 应覆盖 ${cover} 条，实际 ${record.coveredMessages}`);
+            assert(record.coveredMessages === 10,
+                `档位 ${ratio} 的摘要器仍应读入全部 10 条，实际 ${record.coveredMessages}`);
             assert(record.upTo === `m${cover - 1}`,
                 `档位 ${ratio} 的分界线应在 m${cover - 1} 之后，实际 ${record.upTo}`);
+            eq(h.chats[h.chats.length - 1].length, 10,
+                `档位 ${ratio} 的摘要器输入必须包含完整的 10 条消息`);
 
             const list = h.state().messages;
             const markerAt = list.findIndex((m) => m.compaction);
             assert(markerAt === cover,
-                `分界线应紧跟覆盖区之后（下标 ${cover}），实际 ${markerAt}`);
+                `分界线应放在本次不再发送的前缀之后（下标 ${cover}），实际 ${markerAt}`);
         }
     });
 
@@ -4449,32 +4536,68 @@ const run = async () => {
     });
 
     /**
-     * 重复压缩只覆盖**新增**的消息，不把压过的再压一遍。
-     *
-     * 全量重算的两个症状在这里都能抓到：第二次的 coveredMessages 会把旧的
-     * 重复计入，而旧摘要不进 digest（旧分界线之前的内容第二次根本不可见）。
-     * 正确行为是增量：只压分界线之后的新内容，旧摘要显式链进摘要器。
+     * 继续工作、累积了上下文之后再压缩：摘要器必须拿到上次摘要 +
+     * 上次分界线之后的**全部**消息（上次保留的原文 + 新产生的），
+     * 档位只决定这次压缩后还能保留尾部多少条原文。
      */
-    await check('重复压缩只压新增，旧摘要链式进入摘要器', async () => {
+    await check('继续工作后再次压缩：摘要器收到上次摘要与分界线后的全部消息', async () => {
         const h = await buildAgentHarness();
         await h.setMessages(Array.from({ length: 10 }, (_, i) => (
             { id: `m${i}`, role: 'user', content: `消息${i}`, at: i }
         )));
 
         const first = await h.state().actions.compact();
-        assert(first && first.coveredMessages === 6, `第一次应覆盖 6 条，实际 ${first && first.coveredMessages}`);
+        assert(first && first.coveredMessages === 10,
+            `第一次摘要器应读入全部 10 条，实际 ${first && first.coveredMessages}`);
         assert(first.upTo === 'm5', `第一次分界线应在 m5 之后，实际 ${first.upTo}`);
+
+        // 第一次压缩后继续工作：保留的 m6..m9 还在，再追加两条新消息
+        await h.setMessages([
+            ...h.state().messages,
+            { id: 'new0', role: 'user', content: '新消息0', at: 100 },
+            { id: 'new1', role: 'assistant', content: '新消息1', at: 101 },
+        ]);
 
         const second = await h.state().actions.compact();
         assert(second, '有新增可压内容时应返回记录');
-        // 分界线之后剩 m6..m9 共 4 条：floor(4*0.6)=2，只压 m6、m7
-        assert(second.coveredMessages === 2, `第二次只应覆盖新增 2 条，实际 ${second.coveredMessages}`);
-        assert(second.upTo === 'm7', `第二次分界线应在 m7 之后，实际 ${second.upTo}`);
+        // 分界线后共有 m6..m9 + new0/new1 = 6 条，摘要器必须读全部 6 条；
+        // 档位 0.6 只把分界线移到 m8 之后，保留 m9、new0、new1 三条原文
+        assert(second.coveredMessages === 6,
+            `第二次摘要器应读入分界线后的全部 6 条，实际 ${second.coveredMessages}`);
+        assert(second.upTo === 'm8', `第二次分界线应在 m8 之后，实际 ${second.upTo}`);
 
-        // 旧摘要必须在第二次的摘要器输入里（链式），而不是被丢掉
-        const digest = JSON.stringify(h.chats[h.chats.length - 1]);
-        assert(digest.includes('取价格'),
-            `第二次摘要应带上第一次的摘要（默认 compactReply），实际：${digest.slice(0, 200)}`);
+        const digest = h.chats[h.chats.length - 1];
+        eq(digest.length, 7, '摘要器输入应为 1 条旧摘要 + 6 条完整消息');
+        const blob = JSON.stringify(digest);
+        assert(blob.includes(COMPACT_PREFIX) && blob.includes('取价格'),
+            `第二次摘要应带上第一次的摘要（默认 compactReply），实际：${blob.slice(0, 200)}`);
+        for (const text of ['消息6', '消息7', '消息8', '消息9', '新消息0', '新消息1']) {
+            assert(blob.includes(text), `第二次摘要器输入缺少分界线后的消息：${text}`);
+        }
+    });
+
+    /**
+     * 会话消息全部保存，不按条数 / 体积裁剪。压缩后分界线之前的原文、每次
+     * 压缩的分界线都在盘上，用户可以先查看再回退。
+     */
+    await check('所有会话消息都落盘，长历史压缩不丢任何原文', async () => {
+        const h = await buildAgentHarness();
+        const many = Array.from({ length: 600 }, (_, i) => (
+            { id: `m${i}`, role: 'user', content: `记录${i}`, at: i }
+        ));
+        await h.setMessages(many);
+
+        const record = await h.state().actions.compact();
+        assert(record && record.coveredMessages === 600, '摘要器应读入全部 600 条');
+
+        await h.engine.hydrate();
+        const st = h.state();
+        eq(st.messages.length, 601,
+            '重载后应为 600 条原文 + 1 条压缩分界线（一条都不能裁）');
+        assert(st.messages.filter((m) => m.compaction).length === 1,
+            `重载后最新分界线必须还在，实际 ${st.messages.filter((m) => m.compaction).length} 条`);
+        assert(st.messages.some((m) => m.id === 'm0') && st.messages.some((m) => m.id === 'm599'),
+            '被压缩的原文与压缩后的原文都必须还在');
     });
 
     /**
@@ -4619,7 +4742,7 @@ const run = async () => {
         const record = await h.state().actions.compact();
         assert(record, '构造前提：本次压缩应成功');
 
-        const compactCall = h.chatCalls().find((call) => String(call.system || '').includes('对话压缩器'));
+        const compactCall = h.chatCalls().find((call) => String(call.system || '').includes('context compactor'));
         assert(compactCall, '构造前提：应发出过一次摘要调用');
         assert(compactCall.reasoningEffort === undefined,
             `摘要调用不得自带档位，实际 ${JSON.stringify(compactCall.reasoningEffort)}`);
@@ -4938,6 +5061,94 @@ const run = async () => {
     });
 
     /**
+     * 导出件 → 会话消息：必须是导出器的逆运算。
+     *
+     * 用真导出器生成样本再解析，而不是手写一份 Markdown 夹具：两边格式一旦漂移，
+     * 手写夹具会一直绿（它抄的是旧格式），而用户导出的文件却再也导不回来。
+     */
+    await check('导出的 Markdown 能反向解析回原会话', async () => {
+        const base = new Date(2024, 4, 6, 10, 0, 0).getTime();
+        const messages = [
+            { id: 'u1', role: 'user', content: '第一问', at: base },
+            {
+                id: 'a1', role: 'assistant', content: '第一答', reasoning: '先想一想',
+                usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15, estimated: false }, at: base + 1000,
+            },
+            {
+                id: 't1', role: 'tool', content: '跑脚本', reasoning: '用 js',
+                tool: 'js', label: 'js', script: 'return 1;', ok: true, result: '1',
+                usage: { promptTokens: 12, completionTokens: 3, totalTokens: 15, estimated: true }, at: base + 2000,
+            },
+            {
+                id: 't2', role: 'tool', content: '写文件', tool: 'sandbox', label: 'sandbox·write',
+                ok: false, result: '{"error":"denied"}', at: base + 3000,
+            },
+            {
+                id: 'n1', role: 'assistant', content: '（模型本轮没有返回内容，已停止。）',
+                notice: true, at: base + 4000,
+            },
+            {
+                id: 'c1', role: 'assistant', content: '摘要正文', at: base + 5000,
+                compaction: {
+                    summary: '摘要正文', upTo: 'u1', at: base + 5000,
+                    coveredMessages: 4, beforeTokens: 1000, afterTokens: 200, overBudget: true,
+                },
+            },
+        ];
+        const markdown = AGENT_EXPORT.buildAgentSessionMarkdown(messages, { at: base + 6000 });
+        const parsed = AGENT_EXPORT.parseAgentSessionMarkdown(markdown);
+        assert(parsed, '导出件必须能被解析回来');
+        eq(parsed.length, messages.length, '条数必须一致');
+        for (const [i, expected] of messages.entries()) {
+            const actual = parsed[i];
+            eq(actual.role, expected.role, `第 ${i + 1} 条 role`);
+            eq(actual.content, expected.content, `第 ${i + 1} 条 content`);
+            if (expected.reasoning) eq(actual.reasoning, expected.reasoning, `第 ${i + 1} 条 reasoning`);
+            if (expected.usage) eq(JSON.stringify(actual.usage), JSON.stringify(expected.usage), `第 ${i + 1} 条 usage`);
+            if (expected.label) eq(actual.label, expected.label, `第 ${i + 1} 条 label`);
+            if (expected.ok === false) eq(actual.ok, false, `第 ${i + 1} 条 ok`);
+            if (expected.script) eq(actual.script, expected.script, `第 ${i + 1} 条 script`);
+            if (expected.result !== undefined) eq(actual.result, expected.result, `第 ${i + 1} 条 result`);
+            if (expected.notice) eq(actual.notice, true, `第 ${i + 1} 条 notice`);
+            if (expected.compaction) {
+                assert(actual.compaction, '压缩分界线必须保留');
+                eq(actual.compaction.summary, expected.compaction.summary, '压缩摘要');
+                eq(actual.compaction.coveredMessages, expected.compaction.coveredMessages, '覆盖条数');
+            }
+        }
+        // 条数之外的格式边界：不该把无关 Markdown 当成会话
+        eq(AGENT_EXPORT.parseAgentSessionMarkdown('# 别的文件\n\n正文'), null, '非导出件必须拒绝');
+    });
+
+    /**
+     * 导入动作：建新会话 + 切过去 + 历史落盘；坏文件只写 error，不建空会话。
+     */
+    await check('导入 .md 会话为新会话，坏文件不建会话', async () => {
+        const h = await buildAgentHarness({});
+        await h.send('原有会话');
+        const before = h.state().sessions.length;
+        const markdown = AGENT_EXPORT.buildAgentSessionMarkdown([
+            { id: 'u1', role: 'user', content: '导入的提问', at: Date.now() - 2000 },
+            { id: 'a1', role: 'assistant', content: '导入的回答', at: Date.now() - 1000 },
+        ], { at: Date.now() });
+
+        eq(await h.state().actions.importSession(markdown), true, '导入应成功');
+        eq(h.state().sessions.length, before + 1, '应多出一条会话');
+        const imported = h.state().sessions[0];
+        eq(h.state().activeSessionId, imported.id, '导入的会话应成为当前会话');
+        eq(h.state().messages.map((m) => m.content).join('|'), '导入的提问|导入的回答', '消息应按原顺序导入');
+        assert(h.store()[PROMPT.sessionMessagesKey(imported.id)], '导入的历史必须落盘');
+
+        // 重新 hydrate：导入的会话与当前选中项都得在
+        await h.engine.hydrate();
+        eq(h.state().activeSessionId, imported.id, '重启后当前会话仍应是导入的那条');
+
+        eq(await h.state().actions.importSession('# 随便一份 markdown'), false, '坏文件必须拒绝');
+        eq(h.state().sessions.length, before + 1, '坏文件不得多出会话');
+        assert(h.state().error.includes('导入失败'), `应给出可读的失败原因，实际：${h.state().error}`);
+    });
+
+    /**
      * 会话管理必须**在界面上有入口**。
      *
      * 上面那一批断言全部打在引擎上，而引擎做完了不等于用户够得着：会话条从对话页上
@@ -4946,11 +5157,49 @@ const run = async () => {
      * 这条断言能证明的只有"四条动作被界面发出去了"，**不能**证明它画得出来、
      * 点得到 —— 渲染层没有测试环境（见文件头）。所以它是一道兜底，不是覆盖。
      */
-    await check('界面把四条会话动作都接到了引擎上', async () => {
+    await check('界面把会话动作（含导入）都接到了引擎上', async () => {
         const orb = fs.readFileSync(ORB_SRC, 'utf8');
-        for (const type of ['new-session', 'switch-session', 'rename-session', 'delete-session']) {
+        for (const type of ['new-session', 'import-session', 'switch-session', 'rename-session', 'delete-session']) {
             assert(orb.includes(`type: '${type}'`), `界面没有发出 ${type}（会话管理等于没有入口）`);
         }
+    });
+
+    /**
+     * 压缩记录、回退、摘要折叠和上下文计数都必须在界面上有入口；
+     * 悬浮球外壳收起时不能卸载面板，否则滚动位置与 DOM 状态会丢。
+     */
+    await check('界面接好压缩回退 / 折叠 / 计数 / 背景调节，面板收起不卸载', async () => {
+        const orb = fs.readFileSync(ORB_SRC, 'utf8');
+        assert(orb.includes("type: 'revert-compaction'"), '界面没有发出 revert-compaction');
+        assert(orb.includes('查看摘要') && orb.includes('回退'), '压缩分界线缺少查看摘要或回退入口');
+        assert(/hiddenExpanded && hiddenMessages\.map/.test(orb),
+            '分界线前的消息必须只有展开后才渲染');
+        assert(orb.includes('将提交') && orb.includes('aria-live="polite"'),
+            '界面没有实时显示将提交的消息数与编号');
+        assert(orb.includes('面板背景') && orb.includes('panelAlpha={panelAlpha}'),
+            '界面没有把背景不透明度接到 OrbShell');
+        assert(orb.includes('onOpenChange={setPanelOpen}'), '界面没有订阅面板展开状态以恢复滚动');
+
+        const kit = fs.readFileSync(path.join(ROOT, 'app', 'orb', 'orb-kit.tsx'), 'utf8');
+        assert(kit.includes("isOpen ? 'hidden' : 'block'"), '球的收起态应只隐藏、不卸载外壳');
+        assert(kit.includes("isOpen ? 'animate-orb-unfold' : 'hidden'"),
+            '面板收起时不能从 DOM 卸载');
+        assert(kit.includes("Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX"),
+            '拖动阈值没有生效 —— 点击抖动会把点击吃掉，表现为要点两次');
+        assert(kit.includes('data-orb-ball=""')
+            && kit.includes('data-orb-drag-handle=""')
+            && kit.includes('data-orb-resize-handle=""'),
+            '球、标题栏与缩放把手没有稳定的命中标记，pointerdown 无法按实际指向恢复会话');
+        assert(kit.includes('document.documentElement.setPointerCapture(event.pointerId)')
+            && kit.includes('root.releasePointerCapture(session.pointerId)'),
+            '指针捕获没有挂到不会隐藏的 root 上 / 结束会话时没有释放 —— 隐藏节点会截走后续点击和拖动');
+        assert(!kit.includes('event.currentTarget.setPointerCapture'),
+            '指针捕获仍挂在球/标题栏/把手这些会随形态隐藏的元素上');
+        assert(kit.includes("window.addEventListener('lostpointercapture'")
+            && kit.includes("window.addEventListener('pointercancel'")
+            && kit.includes('(event.buttons & 1) === 0'),
+            '缺少捕获丢失、pointercancel 或鼠标键已松开时的会话自愈，残留会话会锁死交互');
+        assert(kit.includes('onOpenChange?.(open)'), '外壳没有把展开状态通知给内容');
     });
 
     console.log(`Agent 工具派发：通过 ${pass} 项，失败 ${fails.length} 项`);

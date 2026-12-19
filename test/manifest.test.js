@@ -127,6 +127,15 @@ const run = () => {
     }
 
     /*
+     * 会话消息不再裁剪（所有消息都要保存，压缩才可查看与回退），因此需要
+     * unlimitedStorage；少了它，chrome.storage.local 的 10MB 配额会把长会话的
+     * 写入静默吞掉，界面只表现为"历史不再保存"。
+     */
+    if (!(mf.permissions || []).includes('unlimitedStorage')) {
+        fails.push('manifest 没声明 unlimitedStorage —— 所有会话消息保存会被 storage 配额截断');
+    }
+
+    /*
      * `key` 必须存在。
      *
      * native messaging 的 host manifest 里写死了 `allowed_origins`，形如

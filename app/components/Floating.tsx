@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle,
     BrainCircuit,
@@ -24,13 +24,10 @@ import {
     Radio,
     RefreshCw,
     Save,
-    ScrollText,
-    Search,
     Settings,
     Sparkles,
     ToggleLeft,
     ToggleRight,
-    Trash2,
     Wifi,
     X,
     Zap,
@@ -38,7 +35,6 @@ import {
 import type {
     AiConfig,
     AiProviderPreset,
-    LogLevel,
 } from '../../shared/meta';
 import { getElectronAPI } from '../../shared/meta';
 import { loadJSON, saveJSON } from '../../shared/core';
@@ -53,20 +49,11 @@ import {
     saveAiConfig,
     testAiConnection,
 } from '../../shared/core/ai';
-import {
-    LOG_BUFFER_CAP,
-    LOG_PERSIST_CAP,
-    clearLogs,
-    getLogEntries,
-    getLogVersion,
-    subscribeLogs,
-} from '../services/LogService';
-
 /**
- * 悬浮球与它的两个面板。
+ * 悬浮球与设置面板。
  *
- * 这个文件是**一个整体**：悬浮球 + 设置 + 运行日志。
- * 三块内容由同一个 keep-alive 策略管着（打开过就常驻内存，切页/关球只用
+ * 这个文件是**一个整体**：悬浮球 + 设置。
+ * 面板由同一个 keep-alive 策略管着（打开过就常驻内存、关球只用
  * `hidden` 藏，输入、滚动、已加载的列表原样保留）—— 拆成多个文件后，
  * 改一次这个策略要同时动好几处，漏一处就是"切个页搜索条件没了"。
  *
@@ -79,7 +66,7 @@ import {
 /* ========================================================================== */
 
 /** 悬浮球里剩下的面板。'sniff' / 'agent' / 'tamper' / 'torrent' 是历史落盘值，见 readStoredPanel */
-type FloatingPanelType = 'settings' | 'logs';
+type FloatingPanelType = 'settings';
 
 const PANEL_MARGIN = 12;
 const BALL_SIZE = 60;
@@ -103,7 +90,6 @@ const SURFACE_HOVER = 'hover:border-white/20 hover:bg-white/[0.12]';
  */
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60';
 
-const BTN_GHOST = `inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 transition ${SURFACE_RAISED} ${SURFACE_HOVER} hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`;
 const BTN_PRIMARY = `inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/20 transition hover:bg-indigo-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`;
 
 /** 面板外壳与遮罩（原 shared.ts 的三个常量，这里只留真正在用的） */
@@ -134,12 +120,6 @@ const PANEL_META: Record<
         accent: 'from-sky-500 via-blue-500 to-indigo-400',
         hint: '网络代理与 AI 服务配置',
     },
-    logs: {
-        label: '运行日志',
-        icon: ScrollText,
-        accent: 'from-slate-500 via-slate-400 to-slate-300',
-        hint: '渲染进程的全部 console 输出，重启后保留最近一部分',
-    },
 };
 
 const clampPosition = (nextX: number, nextY: number) => ({
@@ -148,7 +128,7 @@ const clampPosition = (nextX: number, nextY: number) => ({
 });
 
 /** 导航顺序。写死而不是 Object.keys(PANEL_META)：顺序是设计决定，不该随对象字面量改动而变 */
-const PANEL_ORDER: FloatingPanelType[] = ['settings', 'logs'];
+const PANEL_ORDER: FloatingPanelType[] = ['settings'];
 
 const copyText = async (text: string): Promise<boolean> => {
     try {
@@ -176,20 +156,6 @@ const useTransientFlag = (ms: number) => {
 
     return [on, trigger] as const;
 };
-
-const EmptyHint: React.FC<{ icon: React.ReactNode; title: string; children?: React.ReactNode }> = ({
-    icon,
-    title,
-    children,
-}) => (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center">
-        <div className={`flex h-12 w-12 items-center justify-center rounded-2xl text-slate-500 ${SURFACE_SUNKEN}`}>
-            {icon}
-        </div>
-        <p className="text-sm text-slate-400">{title}</p>
-        {children}
-    </div>
-);
 
 /* ========================================================================== */
 /*                              设置                                           */
@@ -904,188 +870,11 @@ const SettingsFloating: React.FC = () => {
 };
 
 /* ========================================================================== */
-/*                              运行日志                                       */
-/* ========================================================================== */
-
-/** 列表最多渲染条数：console 输出可能刷屏，渲染层只看最近的 */
-const LOG_RENDER_CAP = 300;
-/** 距底部多少像素内算"贴底"：贴底时新日志自动跟随，上翻看历史就暂停跟随 */
-const LOG_STICK_PX = 24;
-
-const LOG_LEVEL_TONES: Record<LogLevel, string> = {
-    error: 'bg-rose-500/15 text-rose-300',
-    warn: 'bg-amber-500/15 text-amber-300',
-    info: 'bg-cyan-500/15 text-cyan-300',
-    debug: 'bg-violet-500/15 text-violet-300',
-    log: 'bg-white/10 text-slate-300',
-};
-
-const LOG_FILTERS: { value: 'all' | LogLevel; label: string }[] = [
-    { value: 'all', label: '全部' },
-    { value: 'error', label: '错误' },
-    { value: 'warn', label: '警告' },
-    { value: 'info', label: '信息' },
-    { value: 'debug', label: '调试' },
-    { value: 'log', label: '普通' },
-];
-
-const fmtLogTime = (ms: number): string => {
-    const d = new Date(ms);
-    if (Number.isNaN(d.getTime())) return '';
-    const pad = (v: number, w = 2) => String(v).padStart(w, '0');
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
-};
-
-/**
- * 运行日志面板：渲染进程的全部 console 输出。
- *
- * 隐藏时不订阅：面板是 keep-alive 常驻的，若始终订阅，每条 console 输出
- * 都会把隐藏的面板重渲染一遍。用 activeRef 门控，tab 切走即断开订阅，
- * 版本号冻结在离开时的值，重进才继续跟。
- */
-const LogsFloating: React.FC<{ active: boolean }> = ({ active }) => {
-    const [levelFilter, setLevelFilter] = useState<'all' | LogLevel>(() => {
-        const saved = loadJSON<'all' | LogLevel>('log-level-filter', 'all');
-        return saved === 'all' || (LOG_LEVEL_TONES as Record<string, string>)[saved] ? saved : 'all';
-    });
-    const [query, setQuery] = useState('');
-    const activeRef = useRef(active);
-    activeRef.current = active;
-    const listRef = useRef<HTMLDivElement | null>(null);
-    const stickRef = useRef(true);
-
-    useEffect(() => {
-        saveJSON('log-level-filter', levelFilter);
-    }, [levelFilter]);
-
-    // 订阅包装一层门控：面板 keep-alive 常驻，tab 切走即断开订阅，
-    // 版本号冻结在离开时的值，重进才继续跟 —— 否则每条 console 都重渲染隐藏面板
-    const subscribe = useCallback((listener: () => void) => {
-        if (!activeRef.current) return () => { };
-        return subscribeLogs(listener);
-    }, []);
-
-    const version = useSyncExternalStore(subscribe, getLogVersion);
-
-    const { visible, total, counts } = useMemo(() => {
-        const all = getLogEntries();
-        const counts: Record<'all' | LogLevel, number> = {
-            all: all.length,
-            error: 0,
-            warn: 0,
-            info: 0,
-            debug: 0,
-            log: 0,
-        };
-        for (const e of all) counts[e.level] += 1;
-        const q = query.trim().toLowerCase();
-        const filtered = all.filter(
-            (e) =>
-                (levelFilter === 'all' || e.level === levelFilter) &&
-                (q === '' || e.message.toLowerCase().includes(q))
-        );
-        const visible = filtered.length > LOG_RENDER_CAP ? filtered.slice(-LOG_RENDER_CAP) : filtered;
-        return { visible, total: all.length, counts };
-        // version 只做重渲染触发器：读它让 useSyncExternalStore 的每次广播都重算
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [version, levelFilter, query]);
-
-    // 新日志进来且贴底时跟随到底；用户上翻看历史时不动滚动条
-    useEffect(() => {
-        const el = listRef.current;
-        if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-    }, [version]);
-
-    const handleScroll = useCallback(() => {
-        const el = listRef.current;
-        if (!el) return;
-        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= LOG_STICK_PX;
-    }, []);
-
-    return (
-        <div className="flex h-full min-h-0 flex-col gap-3">
-            {/* 工具条：级别过滤 + 搜索 + 清空 */}
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                {LOG_FILTERS.map(({ value: f, label }) => (
-                    <button
-                        key={f}
-                        onClick={() => setLevelFilter(f)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${FOCUS_RING} ${levelFilter === f
-                            ? 'bg-white/[0.12] text-white'
-                            : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
-                            }`}
-                        title={`只看${label}（${counts[f]} 条）`}
-                    >
-                        {label}
-                        <span className="ml-1 text-[10px] opacity-70">{counts[f]}</span>
-                    </button>
-                ))}
-                <div className="flex-1" />
-                <div className="relative">
-                    <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                    <input
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="搜索日志内容"
-                        aria-label="搜索日志内容"
-                        className={`w-40 rounded-lg border border-white/10 bg-white/[0.06] py-1.5 pl-7 pr-2 text-xs text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-indigo-400/50 ${FOCUS_RING}`}
-                    />
-                </div>
-                <button onClick={() => clearLogs()} className={BTN_GHOST} title="清空内存与落盘的全部日志">
-                    <Trash2 className="h-3 w-3" /> 清空
-                </button>
-            </div>
-
-            {/* 日志列表：role="log" 让读屏软件知道这是实时追加区 */}
-            <div
-                ref={listRef}
-                onScroll={handleScroll}
-                role="log"
-                aria-label="运行日志"
-                className="custom-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1"
-            >
-                {visible.length === 0 && (
-                    <EmptyHint icon={<ScrollText className="h-6 w-6" />} title="暂无日志">
-                        <p className="max-w-md text-xs leading-5 text-slate-500">
-                            渲染进程的 console 输出会实时出现在这里。
-                            <br />
-                            主进程（终端里）的日志不在此列。
-                        </p>
-                    </EmptyHint>
-                )}
-                {visible.map((e) => (
-                    <div key={e.seq} className={`rounded-lg px-2.5 py-1.5 ${SURFACE_SUNKEN}`}>
-                        <div className="flex items-center gap-2">
-                            <span className="shrink-0 font-mono text-[10px] text-slate-500">{fmtLogTime(e.ts)}</span>
-                            <span
-                                className={`shrink-0 rounded px-1.5 py-px text-[10px] font-semibold ${LOG_LEVEL_TONES[e.level]}`}
-                            >
-                                {e.level}
-                            </span>
-                        </div>
-                        <div className="mt-0.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-slate-300">
-                            {e.message}
-                        </div>
-                    </div>
-                ))}
-            </div>
-
-            <p className="shrink-0 text-[11px] text-slate-500">
-                共 {total} 条（内存上限 {LOG_BUFFER_CAP}，落盘保留最近 {LOG_PERSIST_CAP} 条）
-                {total > LOG_RENDER_CAP && levelFilter === 'all' && query.trim() === ''
-                    ? `，列表仅显示最近 ${LOG_RENDER_CAP} 条`
-                    : ''}
-            </p>
-        </div>
-    );
-};
-
-/* ========================================================================== */
 /*                              悬浮球外壳                                     */
 /* ========================================================================== */
 
 /**
- * 悬浮球只承载**本机应用自己的**东西：设置（代理与 AI 配置）与运行日志。
+ * 悬浮球只承载**本机应用自己的**东西：设置（代理与 AI 配置）。
  * 画廊、磁力下载、SPG 音频工坊是三个全屏视图，入口在播放器侧边栏。
  *
  * 它不吃 props。此前声明过 onOpenGallery / onOpenTorrent 却从未渲染 ——
@@ -1331,18 +1120,13 @@ export const Floating: React.FC = () => {
      * settings 不吃 props，所以它的元素是真正一次性的。
      */
     const settingsNode = useMemo(() => <SettingsFloating />, []);
-    // logs 只吃 active：tab 切换时才变，拖球时引用稳定；同一类型同一位置，
-    // 换引用只重渲染不重挂载，过滤条件/滚动位置照旧保留。
-    const logsActive = activePanel === 'logs';
-    const logsNode = useMemo(() => <LogsFloating active={logsActive} />, [logsActive]);
 
     const panels = useMemo(
         () =>
             ({
                 settings: settingsNode,
-                logs: logsNode,
             }) as Record<FloatingPanelType, React.ReactNode>,
-        [settingsNode, logsNode]
+        [settingsNode]
     );
 
     return (

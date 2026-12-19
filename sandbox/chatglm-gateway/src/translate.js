@@ -11,7 +11,9 @@
  *
  * 响应方向：
  *   上游的增量帧 → OpenAI 的 chat.completion.chunk
- *   上游的 think 内容 → delta.reasoning_content（不是所有客户端都认，默认关闭需开启）
+ *   上游的 think 内容 → delta.reasoning_content（默认开启，见 config.upstream.includeReasoning）
+ *
+ * 上游端点：/chatglm/agent-api/chat/stream（见 upstream.js 顶部说明）
  */
 
 const CHAT_MODE = 'main_chat';

@@ -80,26 +80,6 @@ export const keepReasoning = (raw: string): string | undefined => {
 };
 
 /**
- * 按**字节预算**从后往前保留，直到超出为止。
- *
- * 只限条数挡不住体积：200 条 × 32KB 会顶穿 storage 配额，写入失败时界面只
- * 表现为"历史不再保存"。
- *
- * 至少保留一条：单条就超预算时也该留下它，否则等于什么都不存。
- */
-export const trimToBudget = <T,>(items: T[], budget: number): T[] => {
-    const kept: T[] = [];
-    let used = 0;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-        const size = byteLength(JSON.stringify(items[i]));
-        if (used + size > budget && kept.length > 0) break;
-        used += size;
-        kept.push(items[i]);
-    }
-    return kept.reverse();
-};
-
-/**
  * 异常 → 可展示的一行文字。
  *
  * 不用 `String(e)` 一把梭：抛出的东西不一定是 Error（Promise 里 reject 一个字符串

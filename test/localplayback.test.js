@@ -66,6 +66,37 @@ const run = () => {
             '不要拿 readyState/paused 自造「是否卡住」的判据 —— 那是没有依据的猜测');
     });
 
+    /**
+     * 进程启动后不能自己出声。首屏会先恢复落盘播放列表，再异步扫库替换列表，
+     * 两次都会触发媒体加载 effect；所以闸门不能只在第一次加载时关，必须等
+     * 用户第一次播放/选曲/打开新内容才打开。
+     */
+    check('进程启动后首个媒体不自动播放，用户操作后才允许自动起播', () => {
+        assert(/const autoplayArmedRef = useRef\(false\)/.test(hook),
+            '启动时自动起播闸门必须从 false 开始');
+        assert(autoplay.includes('if (!autoplayArmedRef.current)'),
+            'attemptAutoplay 必须检查闸门，启动阶段只装载不 play()');
+
+        const bodyOf = (start, end) => {
+            const from = hook.indexOf(start);
+            assert(from >= 0, `找不到 ${start}`);
+            const to = hook.indexOf(end, from + start.length);
+            return hook.slice(from, to < 0 ? hook.length : to);
+        };
+        // 首屏两条无用户操作的加载路径都不能打开闸门
+        assert(!bodyOf('const applyLibrarySnapshot = useCallback', 'const refreshLibrary = useCallback')
+            .includes('autoplayArmedRef.current = true'), '首屏扫库不能打开自动起播闸门');
+        // 明确的用户操作才允许之后的换源自动起播
+        assert(bodyOf('const openNewContent = useCallback', 'const [state, setState]')
+            .includes('autoplayArmedRef.current = true'), '打开新内容应打开闸门');
+        assert(bodyOf('const play = useCallback', 'const pause = useCallback')
+            .includes('autoplayArmedRef.current = true'), '用户按播放应打开闸门');
+        assert(bodyOf('const nextTrack = useCallback', 'const prevTrack = useCallback')
+            .includes('autoplayArmedRef.current = true'), '用户切下一首应打开闸门');
+        assert(bodyOf('const selectTrack = useCallback', 'const addAiBook = useCallback')
+            .includes('autoplayArmedRef.current = true'), '用户选曲应打开闸门');
+    });
+
     check('缓冲态有多个清零点，不再只认 playing', () => {
         assert(/const onReady = /.test(hook), '要有清缓冲的统一处理器');
         assert(/addEventListener\('canplay', onReady\)/.test(hook), 'canplay 要清缓冲');

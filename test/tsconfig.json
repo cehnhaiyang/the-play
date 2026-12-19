@@ -20,7 +20,6 @@
   "include": [
     "../app/services/AudioService.ts",
     "../app/services/SpgAiService.ts",
-    "../app/services/LogService.ts",
     "../app/services/SearchService.ts",
     "../app/hooks/useAudio.ts",
     "../shared/core/ai.ts",

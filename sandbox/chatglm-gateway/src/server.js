@@ -111,6 +111,8 @@ class Gateway {
           upstream: this.config.upstream.baseUrl,
           auth: this.auth.accessInfo(),
           sessions: this.sessions.stats(),
+          reuseSession: this.config.upstream.reuseSession === true,
+          idleTimeoutMs: Number(this.config.upstream.idleTimeoutMs ?? this.config.upstream.requestTimeoutMs) || 180000,
           created: this.created.count(),
           uptimeSec: Math.round(process.uptime()),
         });
@@ -189,8 +191,10 @@ class Gateway {
 
     const stream = body.stream !== false;
     const resolved = resolveModel(body.model, this.config, body.reasoning_effort);
-    const includeReasoning = body.include_reasoning === true
-      || this.config.upstream.includeReasoning === true;
+    // 思考内容默认返回（reasoning_content）；显式 include_reasoning:false 才关掉
+    const includeReasoning = body.include_reasoning === false
+      ? false
+      : (body.include_reasoning === true || this.config.upstream.includeReasoning !== false);
 
     this.logger.info(tag, `模型解析: 请求="${resolved.requested || '(空)'}" → 上游 ${resolved.upstreamModel}`
       + ` / reasoning_effort=${resolved.reasoningEffort} / stream=${stream}`
@@ -199,14 +203,25 @@ class Gateway {
       + messages.map(m => `${m.role}(${m.content.length}字)`).join(' → '));
 
     // ── 会话复用 ────────────────────────────────────────────
-    const sticky = body.session_id ? this.sessions.getSticky(String(body.session_id)) : null;
-    let matched = sticky ? { conversationId: sticky, exact: true, turns: 1, sticky: true } : null;
-    if (!matched) matched = this.sessions.resolve(messages);
+    // 默认不复用：每次请求都新建上游会话，上下文靠把历史贴进 prompt。
+    // config.upstream.reuseSession === true 才回到「指纹命中 → 复用 conversation_id」的老行为。
+    const reuse = body.reuse_session === undefined
+      ? this.config.upstream.reuseSession === true
+      : body.reuse_session === true;
+
+    let matched = null;
+    if (reuse) {
+      const sticky = body.session_id ? this.sessions.getSticky(String(body.session_id)) : null;
+      matched = sticky ? { conversationId: sticky, exact: true, turns: 1, sticky: true } : null;
+      if (!matched) matched = this.sessions.resolve(messages);
+    }
 
     let conversationId = matched?.conversationId || '';
     const isNewConversation = !conversationId;      // 本轮是否新建上游会话（用于台账）
 
-    if (matched) {
+    if (!reuse) {
+      this.logger.info(tag, '每次请求都新建会话（reuseSession=false）→ conversation_id 留空，历史将注入 prompt');
+    } else if (matched) {
       this.logger.info(tag, `会话命中(${matched.sticky ? 'session_id' : (matched.exact ? '精确指纹' : '模糊指纹')})`
         + ` → conversation_id=${conversationId}（该历史已复用 ${matched.turns} 次）`);
     } else {
@@ -223,6 +238,7 @@ class Gateway {
       networkSearch: this.config.upstream.networkSearch,
       injectSystem: this.config.upstream.injectSystem,
       injectHistory: this.config.upstream.injectHistory,
+      chatMode: this.config.upstream.chatMode,
     });
     if (built.injected) {
       this.logger.debug(tag, `已把 ${messages.length - 1} 条历史渲染进 prompt（共 ${built.prompt.length} 字）`);
@@ -313,11 +329,13 @@ class Gateway {
         this.logger.warn(tag, `上游 last_error: ${oneLine(JSON.stringify(acc.lastError), 240)}`);
       }
 
-      // 登记「下一轮会发来的历史」→ conversation_id
+      // 登记「下一轮会发来的历史」→ conversation_id（只在启用复用时才有意义）
       if (conversationId) {
-        this.sessions.remember(messages, acc.text, conversationId);
-        if (body.session_id) this.sessions.setSticky(String(body.session_id), conversationId);
-        this.logger.debug(tag, `已登记会话映射（下一轮相同历史将复用 ${conversationId}）`);
+        if (reuse) {
+          this.sessions.remember(messages, acc.text, conversationId);
+          if (body.session_id) this.sessions.setSticky(String(body.session_id), conversationId);
+          this.logger.debug(tag, `已登记会话映射（下一轮相同历史将复用 ${conversationId}）`);
+        }
 
         // 通过本网关新建的会话记进台账，供菜单「删除网关创建的所有会话」使用
         if (isNewConversation) {

@@ -1,6 +1,6 @@
 'use strict';
 
-/** 全套回归：依次跑 lint / self-test / menu-test / e2e / menu-serve / menu-delete */
+/** 全套回归：依次跑 lint / self-test / menu / e2e / menu-serve / menu-delete / ghost / 复用开关 */
 
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -13,8 +13,10 @@ const steps = [
   ['e2e-test.js', '端到端（--serve）'],
   ['menu-serve-test.js', '菜单 [3] 启动网关'],
   ['menu-delete-test.js', '菜单 [2] 删会话'],
+  ['menu-ghost-test.js', '上游已不存在的会话'],
+  ['verify-reuse-opt.js', 'reuse_session:true 复用同一会话'],
+  ['verify-idle-timeout.js', '空闲超时语义'],
 ];
-
 let failed = 0;
 for (const [file, label] of steps) {
   process.stdout.write(`\n${'═'.repeat(70)}\n▶ ${label}  (${file})\n${'═'.repeat(70)}\n`);

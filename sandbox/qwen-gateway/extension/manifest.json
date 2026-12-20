@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Qwen Gateway",
+  "version": "1.0.0",
+  "description": "在 chat.qwen.ai 页面里为本机网关（127.0.0.1:8790）转发请求，无需手动粘贴任何代码。",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "host_permissions": [
+    "https://chat.qwen.ai/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "permissions": ["scripting"],
+  "content_scripts": [
+    {
+      "matches": ["https://chat.qwen.ai/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "action": {
+    "default_title": "Qwen Gateway",
+    "default_popup": "popup.html"
+  }
+}

@@ -88,6 +88,7 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
         apiKey: 'sk-a2a-2af6b85cba3b204f2ca7b440ede630db',
         models: [
             { id: 'deepseek-v4.1-flash' },
+            { id: 'sensenova-6-9-flash' }
         ],
     },
 ];

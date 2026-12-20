@@ -20,6 +20,7 @@ import {
     generateId,
     parseAgentSessionMarkdown,
 } from '../../../shared/core';
+import { SANDBOX_ACTIONS } from '../../../shared/meta';
 import type { AgentHost } from './host';
 import {
     COMPACT_PREFIX,
@@ -34,7 +35,6 @@ import {
     SESSIONS_STORE_KEY,
     SYSTEM_PROMPT,
     compactDropCount,
-    contextFullMessage,
     requestTokensOf,
     sessionMessagesKey,
 } from './prompt';
@@ -59,7 +59,7 @@ import {
     parseArguments,
 } from './parse';
 import { AGENT_TOOLS } from './toolspec';
-import { dispatchTool } from './tools';
+import { NO_PAGE, dispatchTool } from './tools';
 
 /**
  * Agent 引擎。
@@ -721,9 +721,8 @@ export class AgentEngine {
         if (!tab) {
             // 走 `__agentError`：这是**我们**的失败，与页面返回的 `{error:"..."}`
             // 业务字段必须分开（判据见 isJsErrorResult）。
-            return JSON.stringify({
-                __agentError: '还没有指定执行页面。请先调用 focus 打开一个地址，之后的 js 才会在那个页面上执行。',
-            });
+            // 文案复用工具层那一份：模型读到的"没页面"必须是同一句话。
+            return JSON.stringify({ __agentError: NO_PAGE });
         }
         return this.execOnPage(tab.id, code);
     }
@@ -757,7 +756,11 @@ export class AgentEngine {
          * 拦一次才是真正的保证。
          */
         if (this.contextTokens() >= CONTEXT_LIMIT_TOKENS) {
-            this.error = contextFullMessage();
+            /*
+             * 只写快照给界面弹气泡，**不落进 messages** —— 那句话对模型没有信息量，
+             * 落进去的代价是之后每一步都要重发它。
+             */
+            this.error = '上下文超限，请先压缩';
             this.emit();
             return;
         }
@@ -800,14 +803,8 @@ export class AgentEngine {
                  */
                 this.liveTokens = requestTokensOf(transcript);
                 if (this.liveTokens >= CONTEXT_LIMIT_TOKENS) {
-                    this.appendMessage({
-                        id: generateId(),
-                        role: 'assistant',
-                        content: `本轮${contextFullMessage()}`,
-                        notice: true,
-                        at: Date.now(),
-                    });
-                    this.error = contextFullMessage();
+                    // 同上：界面弹气泡即可，不进上下文
+                    this.error = '上下文超限，请先压缩';
                     break;
                 }
 
@@ -872,7 +869,7 @@ export class AgentEngine {
                         this.appendMessage({
                             id: generateId(),
                             role: 'assistant',
-                            content: '（本轮已中断，模型只输出了推理）',
+                            content: '(This round was interrupted; the model produced only reasoning.)',
                             reasoning: keepReasoning(liveReasoning),
                             notice: true,
                             at: Date.now(),
@@ -960,7 +957,8 @@ export class AgentEngine {
                     this.appendMessage({
                         id: generateId(),
                         role: 'assistant',
-                        content: '（模型本轮没有返回内容，已停止。可以再说一次或换个说法。）',
+                        content: '(The model returned no content this round, so the run stopped. '
+                            + 'Send it again or rephrase.)',
                         notice: true,
                         at: Date.now(),
                     });
@@ -1040,7 +1038,7 @@ export class AgentEngine {
                     } catch (e) {
                         // 异常也走 `__agentError`：js 这条路径上它是唯一被认作失败的
                         // 通道（页面返回的 {error} 是业务数据，见 isJsErrorResult）
-                        const text = `工具 ${tool} 执行时抛出异常：${errorText(e)}`;
+                        const text = `Tool ${tool} threw while running: ${errorText(e)}`;
                         result = tool === 'js'
                             ? JSON.stringify({ __agentError: text })
                             : JSON.stringify({ error: text });
@@ -1049,7 +1047,17 @@ export class AgentEngine {
                     // 日志只写工具名会分不清模型做的是哪件事
                     // （读写删改查语法都是 "sandbox"）。
                     const rawAction = asString(parsed.args.action);
-                    const label = tool === 'sandbox' && rawAction ? `${tool}·${rawAction}` : tool;
+                    /*
+                     * 动作名只在命中清单时才拼进 label。
+                     *
+                     * 模型偶尔把整段 XML 标签写进参数（实测得到过 `edit">`），
+                     * 拼进去会让日志标签变成一行无法辨认的乱码，而那一行正是
+                     * 排查"这一步到底做了什么"的唯一依据。
+                     */
+                    const label = tool === 'sandbox'
+                        && (SANDBOX_ACTIONS as readonly string[]).includes(rawAction)
+                        ? `${tool}·${rawAction}`
+                        : tool;
 
                     /**
                      * 失败判据按工具分岔，因为"什么算失败"对两者本就不同：
@@ -1102,8 +1110,8 @@ export class AgentEngine {
                         content: item.bad
                             ? protocolErrorSummary(item.result)
                             : (intent
-                                ? (batch.length > 1 ? `${intent}（${index + 1}/${batch.length}）` : intent)
-                                : `调用 ${item.label}`),
+                                ? (batch.length > 1 ? `${intent} (${index + 1}/${batch.length})` : intent)
+                                : `Call ${item.label}`),
                         reasoning: keepReasoning(liveReasoning),
                         tool: item.tool as AgentToolName,
                         /*
@@ -1166,9 +1174,10 @@ export class AgentEngine {
                     this.appendMessage({
                         id: generateId(),
                         role: 'assistant',
-                        content: `连续 ${MAX_PROTOCOL_ERRORS} 次收到无法执行的调用，已停止。`
-                            + '工具调用由协议层生成，正常不会坏 —— 这说明当前模型服务没有真正约束解码。'
-                            + '可以换一个模型，或再说一次。',
+                        content: `Stopped after ${MAX_PROTOCOL_ERRORS} consecutive calls that could not be executed. `
+                            + 'Tool-call arguments are produced by the protocol layer and should not break, '
+                            + 'so the current model service is not enforcing constrained decoding. '
+                            + 'Switch to another model, or send the request again.',
                         notice: true,
                         at: Date.now(),
                     });
@@ -1551,12 +1560,12 @@ const isStoredMessage = (value: unknown): value is AgentMessage => {
 const toChatMessage = (message: AgentMessage): { role: 'user' | 'assistant'; content: string } => {
     if (message.role === 'user') return { role: 'user', content: message.content };
     if (message.role === 'assistant') return { role: 'assistant', content: message.content };
-    const label = message.label || message.tool || '工具';
-    const parts = [`[工具 ${label}]`];
-    if (message.content) parts.push(`意图：\n${message.content}`);
-    if (message.callArgs) parts.push(`调用参数：\n${message.callArgs}`);
-    if (message.script) parts.push(`脚本：\n${message.script}`);
-    if (message.ok !== undefined) parts.push(`结果：${message.ok ? '成功' : '失败'}`);
-    parts.push(`返回值：\n${message.result || '(空)'}`);
+    const label = message.label || message.tool || 'tool';
+    const parts = [`[tool ${label}]`];
+    if (message.content) parts.push(`Intent:\n${message.content}`);
+    if (message.callArgs) parts.push(`Call arguments:\n${message.callArgs}`);
+    if (message.script) parts.push(`Script:\n${message.script}`);
+    if (message.ok !== undefined) parts.push(`Outcome: ${message.ok ? 'succeeded' : 'failed'}`);
+    parts.push(`Return value:\n${message.result || '(empty)'}`);
     return { role: 'user', content: parts.join('\n\n') };
 };

@@ -9,6 +9,9 @@ import { SANDBOX_ACTIONS, SANDBOX_NODE_TIMEOUT_DEFAULT_MS, SANDBOX_NODE_TIMEOUT_
  *   4. Return value: what comes back and what it costs the context.
  * Conditional requirements ("required for X action") live in the parameter descriptions,
  * because the flat schema cannot express them.
+ *
+ * Everything the model reads here is English: the tool result and every error message
+ * are English too, so a Chinese sentence would be the only foreign text in its context.
  */
 const d = (...lines: string[]): string => lines.join('\n');
 
@@ -151,7 +154,11 @@ const STORAGE: AiToolSpec = {
     parameters: {
         type: 'object',
         properties: {
-            action: { type: 'string', enum: ['get', 'set', 'delete'] },
+            action: {
+                type: 'string',
+                enum: ['get', 'set', 'delete'],
+                description: 'get lists the store (or reads one key); set writes one key; delete removes one key.',
+            },
             area: { type: 'string', enum: ['local', 'session', 'cookie'], description: 'Which store to act on.' },
             key: {
                 type: 'string',
@@ -181,7 +188,11 @@ const TOKENS: AiToolSpec = {
     parameters: {
         type: 'object',
         properties: {
-            action: { type: 'string', enum: ['find', 'decode', 'rewrite'] },
+            action: {
+                type: 'string',
+                enum: ['find', 'decode', 'rewrite'],
+                description: 'find scans every store; decode parses one token; rewrite merges changes into the payload.',
+            },
             token: { type: 'string', description: 'The JWT. Required for decode and rewrite.' },
             changes: {
                 type: 'object',
@@ -201,18 +212,21 @@ const SANDBOX: AiToolSpec = {
     description: d(
         'Local sandbox: files plus script execution. It is your only disk access; everything outside the sandbox root is invisible and unwritable.',
         '',
-        'Main actions (the action enum is the full list):',
+        'Actions:',
+        '- list: names and sizes in a directory.',
         '- read: return the whole file. Never truncated.',
         '- write: create a file, or replace one completely, with content.',
         '- edit: replace one snippet (old -> new) in an existing file.',
         '- lines: replace a line range (start..end) with content.',
+        '- delete: remove a file. Not recursive, so a non-empty directory fails.',
         '- checkjs: syntax-check the JS source in content. Takes no path.',
         '- node: run the file at path.',
         '',
         'Rules:',
-        '- To change an existing file, use edit (or lines). Do not read it and write it back in full: a full rewrite silently drops whatever you did not carry over. Use write only for new files or a deliberate full replacement.',
-        '- Always pass content to write. An omitted content empties the file.',
-        '- edit: old must match verbatim (indentation included) and occur exactly once. If it is not unique, extend it with a neighbouring line.',
+        '- To change part of an existing file, use edit (or lines). Do not read it and write it back in full: a full rewrite silently drops whatever you did not carry over. Use write only for a new file or a deliberate full replacement.',
+        '- content is required for write and lines. Omitting it is an error, not an empty file.',
+        '- edit: old must match verbatim (indentation included) and occur exactly once. If it is not unique, extend it with a neighbouring line. If it is not found, the file no longer matches what you last read: read it again before retrying.',
+        '- Several edits to the same file in one step are applied in order. Each old must match the file as it stands at that point, so keep the snippets non-overlapping.',
         '- node: timeout only sets how long to wait. Which file runs is decided by path alone.',
     ),
     parameters: {
@@ -221,7 +235,7 @@ const SANDBOX: AiToolSpec = {
             action: {
                 type: 'string',
                 enum: [...SANDBOX_ACTIONS],
-                description: 'Which file operation to perform.',
+                description: 'Which file operation to perform. Use read or list first when you do not know the current content.',
             },
             path: {
                 type: 'string',

@@ -114,14 +114,17 @@ const evaluateInPage = async (tabId: number, code: string): Promise<string> => {
     try {
         await ensureAttached(tabId);
     } catch (e) {
-        return JSON.stringify({ __agentError: `无法附着到页面：${errorText(e)}` });
+        return JSON.stringify({ __agentError: `Could not attach to the page: ${errorText(e)}` });
     }
 
     let timer = 0;
     const timeout = new Promise<string>((resolve) => {
         timer = self.setTimeout(() => {
             resolve(JSON.stringify({
-                __agentError: `脚本执行超过 ${EVAL_TIMEOUT_MS / 1000} 秒未返回（页面可能在死循环或弹窗阻塞）。请把任务拆小：先取少量字段确认选择器，再分步推进，不要一次 return 整个页面。`,
+                __agentError: `The script did not return within ${EVAL_TIMEOUT_MS / 1000}s `
+                    + '(the page may be stuck in an infinite loop or blocked by a dialog). '
+                    + 'Split the task: confirm a few fields first, then proceed step by step. '
+                    + 'Do not return the whole page in one call.',
             }));
         }, EVAL_TIMEOUT_MS);
     });
@@ -183,7 +186,7 @@ const evaluateInPage = async (tabId: number, code: string): Promise<string> => {
     try {
         return await Promise.race([run, timeout]);
     } catch (e) {
-        return JSON.stringify({ __agentError: `执行失败：${errorText(e)}` });
+        return JSON.stringify({ __agentError: `Execution failed: ${errorText(e)}` });
     } finally {
         self.clearTimeout(timer);
     }

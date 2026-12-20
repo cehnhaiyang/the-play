@@ -46,14 +46,17 @@ export const parseArguments = (raw: string): ParsedArguments => {
     } catch (e) {
         return {
             ok: false,
-            error: `参数不是合法 JSON（${errorText(e)}）。原文：${raw.slice(0, 500)}`,
+            error: `Arguments are not valid JSON (${errorText(e)}). `
+                // 实测有模型把 XML 风格的参数标签写进 arguments，必须点名这种写法
+                + 'Do not emit tags such as <parameter>; send one plain JSON object. '
+                + `Original: ${raw.slice(0, 500)}`,
         };
     }
 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return {
             ok: false,
-            error: `参数必须是一个 JSON 对象，实际是 ${Array.isArray(parsed) ? 'array' : typeof parsed}。`,
+            error: `Arguments must be a JSON object. Received ${Array.isArray(parsed) ? 'an array' : `a ${typeof parsed}`}.`,
         };
     }
     return { ok: true, args: parsed as Record<string, unknown> };
@@ -207,9 +210,9 @@ export const locateScriptError = (result: string, code: string): string => {
     const column = typeof at.column === 'number' ? at.column : 0;
 
     const where = source
-        ? `\n出错在你写的第 ${line} 行：\n${source}\n${' '.repeat(Math.max(0, column))}^`
-        : `\n位置换算后落在你的代码之外（第 ${line} 行，共 ${lines.length} 行），`
-            + '多半是某个括号或引号没有配对。';
+        ? `\nThe error is on line ${line} of your code:\n${source}\n${' '.repeat(Math.max(0, column))}^`
+        : `\nAfter offset correction the position falls outside your code `
+            + `(line ${line} of ${lines.length} lines), which usually means an unbalanced bracket or quote.`;
 
     // 只改 __agentError 这一条，其余字段（__agentAt）不再回传给模型
     const next: Record<string, unknown> = { ...parsed, __agentError: `${detail}${where}` };
@@ -237,7 +240,7 @@ export const buildScriptSource = (code: string): string => `${PREFIX}${code}
     const __s = JSON.stringify(__v);
     return __s === undefined ? JSON.stringify(String(__v)) : __s;
   } catch (__e) {
-    return JSON.stringify({ __agentError: '返回值无法序列化：' + String(__e && __e.message || __e) });
+    return JSON.stringify({ __agentError: 'The return value cannot be serialized: ' + String(__e && __e.message || __e) });
   }
 })()`;
 

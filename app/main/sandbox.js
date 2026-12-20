@@ -23,11 +23,37 @@
  *
  * exec（跑本机命令）已删除，理由见 `shared/meta/type.ts` 的 SANDBOX_ACTIONS。
  * 它换成了 `node`：只跑沙箱里一个已存在的 .js 文件，命令与参数都不由模型给。
+ *
+ * ## 写操作必须串行
+ *
+ * `edit` / `lines` 是"读旧内容 → 校验 → 整体覆盖"，三步之间没有锁。而引擎
+ * 把同一批工具调用**并发**派发（`extension/src/agent/engine.ts` 的
+ * `Promise.all`），于是模型一次发两个改同一文件的 edit 时，两者都读到同一份
+ * 旧快照、各自覆盖，后写的把先写的抹掉，**两个回执却都是成功**。
+ *
+ * 实测后果：模型看到"成功"，继续基于自己以为的文件内容改，下一次 edit 报
+ * "没找到 old"，它只能重发 —— 于是同一个文件被反复改、日志里满是重复调用，
+ * 而文件本身已经错位。串行链放在这里而不是调用方：本文件是文件系统写入的
+ * 唯一落点，所有入口（Agent、桥、以后的任何调用方）自动被覆盖。
  */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { spawn } = require('child_process');
+
+/**
+ * 写动作共享的一条串行链。
+ *
+ * 只串行**写**动作：读动作（list / read / checkjs / node）不改文件，排队只会
+ * 白等。链上某一次失败不能阻断后续 —— 一个模型传错参数不该让沙箱从此卡死，
+ * 所以链本身只推进、不携带结果。
+ */
+let writeChain = Promise.resolve();
+const serializeWrite = (task) => {
+    const next = writeChain.then(task);
+    writeChain = next.then(() => {}, () => {});
+    return next;
+};
 
 /**
  * 动作清单的副本。
@@ -89,14 +115,15 @@ const replaceOnce = (text, old, next) => {
     const first = text.indexOf(old);
     if (first < 0) {
         return {
-            error: '没找到 old 指定的原文 —— 它必须与文件里的内容逐字一致（含缩进与换行）。'
-                + '先用 read 取回当前内容，再照抄要改的那一段。',
+            error: 'old was not found in the file. It must match the file verbatim, including indentation and line breaks. '
+                + 'Call read to fetch the current content, then copy the exact snippet you want to change. '
+                + 'If you already edited this file earlier in this step, it has changed: read it again before editing.',
         };
     }
     if (text.indexOf(old, first + old.length) >= 0) {
         return {
-            error: 'old 在文件里出现多次，无法确定改哪一处。'
-                + '请把 old 写长一些（带上前后各一行）使它唯一。',
+            error: 'old occurs more than once in the file, so the target is ambiguous. '
+                + 'Extend old with a neighbouring line until it is unique.',
         };
     }
     return { text: text.slice(0, first) + next + text.slice(first + old.length), replaced: 1 };
@@ -121,13 +148,13 @@ const replaceLines = (text, start, end, next) => {
     const from = start;
     const to = end ?? start;
     if (!Number.isInteger(from) || from < 1) {
-        return { error: `start 必须是 ≥1 的整数行号，实际 ${JSON.stringify(start)}` };
+        return { error: `start must be an integer >= 1. Received ${JSON.stringify(start)}.` };
     }
     if (!Number.isInteger(to) || to < from) {
-        return { error: `end 必须 ≥ start，实际 start=${from} end=${JSON.stringify(end)}` };
+        return { error: `end must be >= start. Received start=${from} end=${JSON.stringify(end)}.` };
     }
     if (to > lines.length) {
-        return { error: `行号超出范围：该文件共 ${lines.length} 行，收到 start=${from} end=${to}` };
+        return { error: `Line range out of bounds: the file has ${lines.length} lines, received start=${from} end=${to}.` };
     }
 
     const merged = [...lines.slice(0, from - 1), ...next.split(/\r\n|\n/), ...lines.slice(to)];
@@ -295,7 +322,15 @@ const runScript = (scriptPath, root, timeout) => new Promise((resolve) => {
 const handle = async (request, root) => {
     const action = String(request?.action || '');
     if (!SANDBOX_ACTIONS.includes(action)) {
-        return { error: `未知 action：${action || '(空)'}（可用 ${SANDBOX_ACTIONS.join(' / ')}）` };
+        /*
+         * 回显前截断并转义。模型偶尔把整段 XML 标签写进参数（实测出现过
+         * `edit">` 这类值），原样回显会把错误信息撑成一大段，也会被上层拼进
+         * 日志标签里污染整行。
+         */
+        const shown = action
+            ? `${JSON.stringify(action.slice(0, 60))}${action.length > 60 ? '…' : ''}`
+            : '(空)';
+        return { error: `Unknown action: ${shown}. Valid values: ${SANDBOX_ACTIONS.join(' / ')}.` };
     }
 
     try {
@@ -307,15 +342,15 @@ const handle = async (request, root) => {
          */
         if (action === 'checkjs') {
             const code = typeof request?.content === 'string' ? request.content : '';
-            if (!code.trim()) return { error: '缺少 content（checkjs 要检查的 JS 源码）' };
+            if (!code.trim()) return { error: 'Missing content: the JS source for checkjs to parse.' };
             return checkSyntax(code);
         }
 
         const target = resolveSandboxPath(root, request?.path);
         if (!target) {
             return {
-                error: `路径不合法：${String(request?.path || '(空)')}。`
-                    + '只能用 sandbox 目录内的相对路径，不允许 .. / 绝对路径 / 盘符。',
+                error: `Invalid path: ${String(request?.path || '(empty)')}. `
+                    + 'Only paths relative to the sandbox directory are allowed; .. / absolute paths / drive letters are rejected.',
             };
         }
 
@@ -341,17 +376,23 @@ const handle = async (request, root) => {
         }
 
         if (action === 'write') {
-            const content = typeof request?.content === 'string' ? request.content : '';
-            await fs.promises.mkdir(path.dirname(target), { recursive: true });
-            await fs.promises.writeFile(target, content, 'utf8');
-            return { bytes: Buffer.byteLength(content, 'utf8') };
+            // 必须 await：链上抛出的异常（ENOENT 等）要落回本函数的 catch
+            return await serializeWrite(async () => {
+                const content = typeof request?.content === 'string' ? request.content : '';
+                await fs.promises.mkdir(path.dirname(target), { recursive: true });
+                await fs.promises.writeFile(target, content, 'utf8');
+                return { bytes: Buffer.byteLength(content, 'utf8') };
+            });
         }
 
         if (action === 'delete') {
-            // 不递归：删目录会失败并如实报 ENOTEMPTY。让模型一键抹掉整棵子树
-            // 不是沙箱该有的能力
-            await fs.promises.rm(target);
-            return { deleted: path.relative(root, target).replace(/\\/g, '/') };
+            // 必须 await：链上抛出的异常（ENOENT / ENOTEMPTY）要落回本函数的 catch
+            return await serializeWrite(async () => {
+                // 不递归：删目录会失败并如实报 ENOTEMPTY。让模型一键抹掉整棵子树
+                // 不是沙箱该有的能力
+                await fs.promises.rm(target);
+                return { deleted: path.relative(root, target).replace(/\\/g, '/') };
+            });
         }
 
         /**
@@ -363,28 +404,36 @@ const handle = async (request, root) => {
             const old = typeof request?.old === 'string' ? request.old : '';
             if (!old) {
                 return {
-                    error: '缺少 old（要被替换掉的原文）。要新建或整份覆盖请用 write。',
+                    error: 'Missing old: the exact text to replace. Use write to create a file or replace one entirely.',
                 };
             }
             const next = typeof request?.new === 'string' ? request.new : '';
-            const current = await fs.promises.readFile(target, 'utf8');
-            const done = replaceOnce(current, old, next);
-            if (done.error) return { error: done.error };
-            await fs.promises.writeFile(target, done.text, 'utf8');
-            return { bytes: Buffer.byteLength(done.text, 'utf8'), replaced: done.replaced };
+            // 读也必须在链内：在链外读就等于拿了一份随时会过期的快照
+            // 必须 await：链上抛出的异常（ENOENT 等）要落回本函数的 catch
+            return await serializeWrite(async () => {
+                const current = await fs.promises.readFile(target, 'utf8');
+                const done = replaceOnce(current, old, next);
+                if (done.error) return { error: done.error };
+                await fs.promises.writeFile(target, done.text, 'utf8');
+                return { bytes: Buffer.byteLength(done.text, 'utf8'), replaced: done.replaced };
+            });
         }
 
         if (action === 'lines') {
             if (typeof request?.content !== 'string') {
                 return {
-                    error: '缺少 content（lines 要写入该行区间的新文本；删掉这些行就传空串）',
+                    error: 'Missing content: the replacement text for that line range. '
+                        + 'Pass an empty string to delete those lines.',
                 };
             }
-            const current = await fs.promises.readFile(target, 'utf8');
-            const done = replaceLines(current, request?.start, request?.end, request.content);
-            if (done.error) return { error: done.error };
-            await fs.promises.writeFile(target, done.text, 'utf8');
-            return { bytes: Buffer.byteLength(done.text, 'utf8'), replaced: done.replaced };
+            // 必须 await：链上抛出的异常（ENOENT 等）要落回本函数的 catch
+            return await serializeWrite(async () => {
+                const current = await fs.promises.readFile(target, 'utf8');
+                const done = replaceLines(current, request?.start, request?.end, request.content);
+                if (done.error) return { error: done.error };
+                await fs.promises.writeFile(target, done.text, 'utf8');
+                return { bytes: Buffer.byteLength(done.text, 'utf8'), replaced: done.replaced };
+            });
         }
 
         /**
@@ -403,7 +452,7 @@ const handle = async (request, root) => {
                 // ENOENT 正是模型改参数的依据，原样回传（同 read）
                 return { error: error instanceof Error ? error.message : String(error) };
             }
-            if (!stat.isFile()) return { error: 'node 只能跑文件，不能跑目录' };
+            if (!stat.isFile()) return { error: 'node can only run a file, not a directory.' };
 
             const timeout = Math.min(
                 Number(request?.timeout) || SANDBOX_NODE_TIMEOUT_DEFAULT_MS,
@@ -416,18 +465,19 @@ const handle = async (request, root) => {
                     exitCode: run.exitCode,
                     timedOut: true,
                     output: run.text,
-                    error: `脚本超过 ${Math.round(timeout / 1000)} 秒未结束，已连子进程一起杀掉。`
-                        + `请把任务拆小，或显式传更长的 timeout（上限 ${SANDBOX_NODE_TIMEOUT_MAX_MS / 1000} 秒）。`,
+                    error: `The script did not finish within ${Math.round(timeout / 1000)}s and was killed together with its child processes.`
+                        + `Split the task into smaller steps, or pass a longer timeout `
+                        + `(the cap is ${SANDBOX_NODE_TIMEOUT_MAX_MS / 1000}s).`,
                 };
             }
             return {
                 exitCode: run.exitCode,
-                output: run.text + (run.capped ? '\n…（输出过长，超出部分已丢弃）' : ''),
+                output: run.text + (run.capped ? '\n…(output too long; the rest was dropped)' : ''),
             };
         }
 
         // 上面的分支已穷尽 SANDBOX_ACTIONS；走到这里说明清单加了一项而没人实现
-        return { error: `动作 ${action} 已在清单里，但主进程没有实现它` };
+        return { error: `Action ${action} is listed but not implemented by the main process.` };
     } catch (error) {
         /*
          * fs 的失败原样回传。ENOENT / EISDIR / ENOTEMPTY 正是模型下一步改参数的

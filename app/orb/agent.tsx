@@ -505,6 +505,21 @@ const AgentOrb = () => {
 
     const state = snapshot;
 
+    /*
+     * 超限提示只是一句气泡：引擎侧不再把它写成消息（那会进上下文），所以这里也不该常驻。
+     * 触发源是 `contextFull` 的翻转 —— 两道闸门（发送入口、轮内每步）都会拒绝，
+     * 按某次调用的返回值判断会漏掉另一种。
+     */
+    const [limitNotice, setLimitNotice] = useState(false);
+    /** 超限有两个来源：历史本身就超（contextFull），或引擎拒绝本轮时的 error */
+    const limitHit = Boolean(state?.contextFull) || state?.error === '上下文超限，请先压缩';
+    useEffect(() => {
+        if (!limitHit) return;
+        setLimitNotice(true);
+        const timer = window.setTimeout(() => setLimitNotice(false), 3000);
+        return () => window.clearTimeout(timer);
+    }, [limitHit]);
+
     const sessions = state?.sessions || [];
     const activeSession = sessions.find((session) => session.id === state?.activeSessionId);
 
@@ -857,9 +872,15 @@ const AgentOrb = () => {
             {/* 两条横幅说同一件事，只留一条。理由见 SniffOrb 同名那段 */}
             {error && connected && <Banner tone="rose">{error}</Banner>}
 
-            {state?.error && !error && <Banner tone="amber">{state.error}</Banner>}
+            {state?.error && !error && state.error !== '上下文超限，请先压缩' && (
+                <Banner tone="amber">{state.error}</Banner>
+            )}
 
-            {state?.contextFull && <Banner tone="amber">上下文已满，必须先压缩或清空才能继续。</Banner>}
+            {limitNotice && (
+                <div className="pointer-events-none absolute bottom-24 left-1/2 z-20 -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-[11px] font-medium text-white shadow-lg">
+                    上下文超限，请先压缩
+                </div>
+            )}
 
             {tabBar}
 

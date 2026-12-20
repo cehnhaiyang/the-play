@@ -133,15 +133,6 @@ export const requestTokensOf = (messages: AiChatMessage[]): number =>
   estimatePromptTokens([{ role: 'system', content: SYSTEM_PROMPT }, ...messages]);
 
 /**
- * 上下文越线时给用户看的那句话。
- *
- * 两道闸门（send 入口、轮内每步）共用它：措辞分叉时用户会以为自己遇到的是
- * 两件不同的事，而实际都只有一条出路（压缩或清空）。
- */
-export const contextFullMessage = (): string =>
-  `上下文已达 ${CONTEXT_LIMIT_TOKENS.toLocaleString()} token 上限，必须先压缩或清空对话才能继续。`;
-
-/**
  * 摘要器的系统提示词。
  *
  * 为什么要求**结构化**而不是"总结一下"：Agent 的跨轮记忆里，最不能丢的不是

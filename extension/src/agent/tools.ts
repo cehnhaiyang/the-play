@@ -31,8 +31,10 @@ import { safeParseObject } from './parse';
  * ## 返回值一律是字符串
  *
  * 这些字符串会**原样回灌给模型**，所以错误文案是产品的一部分而不是日志：
- * 「未知 action：SET（可用 get / set；注意大小写：请用 get）」比「参数错误」
- * 能让模型少走一整步。改动这些措辞时要知道它们在影响模型行为。
+ * 「Unknown action: SET. Valid values: get / set. Case matters here: use "get"」
+ * 比「bad argument」能让模型少走一整步。改动这些措辞时要知道它们在影响模型行为。
+ *
+ * 文案一律英文：模型读到的上下文里不该混入另一种语言，注释与界面文案才是中文。
  */
 
 interface ToolContext {
@@ -54,7 +56,7 @@ interface ToolContext {
  * storage 与 tokens 共用同一组取值，措辞分叉时模型会以为两处收的是不同的东西。
  */
 const unknownAreaError = (area: string): string =>
-    `未知 area：${area}（可用 local / session / cookie）`;
+    `Unknown area: ${area}. Valid values: local / session / cookie.`;
 
 /**
  * 未知 action 的错误文案。
@@ -64,8 +66,8 @@ const unknownAreaError = (area: string): string =>
  */
 const unknownActionError = (got: string, valid: string[]): string => {
     const hint = valid.find((v) => v.toLowerCase() === got.toLowerCase());
-    return `未知 action：${got || '(空)'}（可用 ${valid.join(' / ')}`
-        + `${hint && hint !== got ? `；注意大小写：请用 ${hint}` : ''}）`;
+    return `Unknown action: ${got || '(empty)'}. Valid values: ${valid.join(' / ')}`
+        + `${hint && hint !== got ? `. Case matters here: use "${hint}"` : ''}.`;
 };
 
 /**
@@ -77,7 +79,7 @@ const unknownActionError = (got: string, valid: string[]): string => {
  * 并存时（访问子域就会遇到）只有它能唯一定位。
  */
 const cookieKeyError = (key: string): string =>
-    `找不到 cookie：${key}。key 要用 storage get 或 tokens find 返回的那个原样传入。`;
+    `Cookie not found: ${key}. Pass the key exactly as storage get or tokens find returned it.`;
 
 /**
  * set 缺 value 时的错误文案。
@@ -87,7 +89,7 @@ const cookieKeyError = (key: string): string =>
  * 但要显式给空串；两者混在一起，就再也分不出"它想清空"与"它忘了写"。
  */
 const missingValueError = (area: string): string =>
-    `缺少 value（${area} set 必须给要写入的值；要写成空串请显式传 ""）。`;
+    `Missing value. ${area} set must include the value to write; pass "" explicitly to store an empty string.`;
 
 /** 把任意值收敛成字符串。引擎内部对规则字段一律 String() 化 */
 const toRuleString = (value: unknown): string => (value == null ? '' : String(value));
@@ -124,14 +126,16 @@ const toEngineValue = (value: unknown): string => {
  * 模型给的规则常常没有 id，靠 index 兜底会让列表在插入 / 删除时错位复用节点。
  */
 const normalizeFieldRules = (raw: unknown, label: string): TamperRule[] | string => {
-    if (!Array.isArray(raw)) return `${label} 必须是数组`;
+    if (!Array.isArray(raw)) return `${label} must be an array.`;
     const rules: TamperRule[] = [];
     for (let i = 0; i < raw.length; i += 1) {
         const r = (raw[i] && typeof raw[i] === 'object' ? raw[i] : {}) as Record<string, unknown>;
         const op = asString(r.op) || 'set';
-        if (op !== 'set' && op !== 'delete') return `${label}[${i}] 未知 op：${op}（可用 set / delete）`;
+        if (op !== 'set' && op !== 'delete') {
+            return `${label}[${i}] has an unknown op: ${op}. Valid values: set / delete.`;
+        }
         if (op === 'set' && !('value' in r)) {
-            return `${label}[${i}] 缺少 value（op 为 set 时必须给 value；删字段请用 op delete）`;
+            return `${label}[${i}] is missing value. op set requires value; use op delete to remove the field.`;
         }
         rules.push({
             id: typeof r.id === 'string' && r.id ? r.id : generateId(),
@@ -145,7 +149,7 @@ const normalizeFieldRules = (raw: unknown, label: string): TamperRule[] | string
 };
 
 const normalizeHeaderRules = (raw: unknown): HeaderRule[] | string => {
-    if (!Array.isArray(raw)) return 'headers 必须是数组';
+    if (!Array.isArray(raw)) return 'headers must be an array.';
     return raw.map((item) => {
         const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
         return {
@@ -202,7 +206,7 @@ const headerRuleToProtocol = (rule: HeaderRule): Record<string, unknown> => ({
  * 必须点出**出路**（先 focus）：只说"没有可用页面"时，模型会以为浏览器出了问题，
  * 反复重试同一个调用；而它真正要做的只是先 focus 一个地址。
  */
-const NO_PAGE = '还没有指定执行页面。请先调用 focus 打开一个地址，之后的工具才会在那个页面上执行。';
+export const NO_PAGE = 'No page is targeted yet. Call focus with a URL first; every page-dependent tool then runs on that page.';
 
 export const dispatchTool = async (
     tool: AgentToolName,
@@ -224,7 +228,9 @@ export const dispatchTool = async (
         case 'js': {
             const code = asString(args.code);
             if (!code.trim()) {
-                return JSON.stringify({ __agentError: '缺少 code（要运行的 JS，必须显式 return 一个可序列化值）' });
+                return JSON.stringify({
+                    __agentError: 'Missing code: the JavaScript to run. It must explicitly return a JSON-serializable value.',
+                });
             }
             return ctx.exec(code);
         }
@@ -242,7 +248,7 @@ export const dispatchTool = async (
          */
         case 'focus': {
             const raw = asString(args.url).trim();
-            if (!raw) return JSON.stringify({ error: '缺少 url（要打开或刷新的地址）' });
+            if (!raw) return JSON.stringify({ error: 'Missing url: the address to open or reload.' });
 
             let url = raw;
             if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
@@ -251,13 +257,14 @@ export const dispatchTool = async (
                 const current = await ctx.host.target();
                 if (!current) {
                     return JSON.stringify({
-                        error: `相对路径 ${raw} 需要一个当前页面作基准，而还没有 focus 过任何页面。请给完整地址。`,
+                        error: `Relative path ${raw} needs a focused page as its base, and no page has been focused yet. `
+                            + 'Pass an absolute URL.',
                     });
                 }
                 try {
                     url = new URL(raw, current.url).href;
                 } catch {
-                    return JSON.stringify({ error: `地址解析失败：${raw}` });
+                    return JSON.stringify({ error: `Could not resolve this URL: ${raw}` });
                 }
             } else {
                 url = `https://${raw}`;
@@ -270,11 +277,11 @@ export const dispatchTool = async (
                     url: result.url,
                     loaded: result.loaded,
                     note: result.loaded
-                        ? '之后所有依赖页面的工具都在这个页面上执行。'
-                        : '页面还没加载完（超时），工具仍可在这个页面上执行，但内容可能不完整。',
+                        ? 'Every page-dependent tool now runs on this page.'
+                        : 'The page has not finished loading (timeout). Tools still run on it, but its content may be incomplete.',
                 });
             } catch (e) {
-                return JSON.stringify({ error: `打开页面失败：${errorText(e)}` });
+                return JSON.stringify({ error: `Failed to open the page: ${errorText(e)}` });
             }
         }
 
@@ -291,7 +298,8 @@ export const dispatchTool = async (
                     request: current.requestRules.map(fieldRuleToProtocol),
                     headers: current.headerRules.map(headerRuleToProtocol),
                     // 说清"生效"与"持久"的区别：模型需要知道用户还得点一下才存住
-                    note: '这些规则已对当前页面生效。改动只在内存里，用户需在面板点「应用更改」才会持久化。',
+                    note: 'These rules are active on the current page. Changes live in memory only; '
+                        + 'the user must click "Apply changes" in the panel to persist them.',
                 });
             }
 
@@ -339,14 +347,14 @@ export const dispatchTool = async (
 
             const parts = [
                 applied
-                    ? '已对当前页面生效。'
-                    : '规则已记下，但这个页面没能装上钩子（还没 focus 过任何页面，或当前页面不允许注入），'
-                        + '页面里暂时不会生效。',
+                    ? 'Active on the current page.'
+                    : 'The rules were recorded, but this page could not be instrumented '
+                        + '(no page focused, or the page forbids injection), so they will not take effect here.',
             ];
             if (dropped.length > 0) {
-                parts.push(`有 ${dropped.length} 条被引擎跳过（见 dropped），这些规则不会生效。`);
+                parts.push(`The engine skips ${dropped.length} rule(s) (see dropped); they will never take effect.`);
             }
-            parts.push('未写入本地存储，用户点「应用更改」后才持久化。');
+            parts.push('Not written to local storage. The user must click "Apply changes" to persist them.');
 
             return JSON.stringify({
                 applied,
@@ -390,7 +398,8 @@ export const dispatchTool = async (
                             httpOnly: c.httpOnly, secure: c.secure,
                             sameSite: c.sameSite, expirationDate: c.expirationDate,
                         })),
-                        note: '这是真实值。页面 JS 读到的可能被拦截规则改写。set / delete 请用 key 指定是哪一条。',
+                        note: 'These are the real values. Page JS may see values rewritten by tamper rules. '
+                            + 'Use key for set / delete to pick exactly one cookie.',
                     });
                 }
 
@@ -398,7 +407,9 @@ export const dispatchTool = async (
                 // 就会遇到），按名字取第一条会静默改错对象，甚至把另一条的
                 // httpOnly / 过期时间抄过来造成降级。key 必须用 get 返回的原样值。
                 const key = asString(args.key);
-                if (!key) return JSON.stringify({ error: '缺少 key（用 storage get 返回的 key 字段原样传入）' });
+                if (!key) {
+                    return JSON.stringify({ error: 'Missing key: pass the key that storage get returned, unchanged.' });
+                }
 
                 if (action === 'delete') {
                     const list = await ctx.host.getCookies(tab.id);
@@ -408,8 +419,12 @@ export const dispatchTool = async (
                     if (!target) return JSON.stringify({ error: cookieKeyError(key) });
                     const ok = await ctx.host.removeCookie(tab.id, target.name);
                     return ok
-                        ? JSON.stringify({ deleted: true, name: target.name, note: '同名不同 path 的 Cookie 会被一起删掉。' })
-                        : JSON.stringify({ error: '删除失败：当前没有可用的页面地址' });
+                        ? JSON.stringify({
+                            deleted: true,
+                            name: target.name,
+                            note: 'Cookies with the same name but a different path are deleted together.',
+                        })
+                        : JSON.stringify({ error: 'Delete failed: no page address is available.' });
                 }
 
                 // 到这里只剩 set（未知 action 已在入口拦掉）
@@ -434,9 +449,9 @@ export const dispatchTool = async (
                     ? JSON.stringify({
                         // 回显写进去的那个值，不是原始入参 —— 两者会被上面的转换拉开
                         saved: true, name: existing.name, value: cookieValue,
-                        preserved: '已保留原有 httpOnly / sameSite / 过期时间',
+                        preserved: 'Original httpOnly / sameSite / expiry preserved.',
                     })
-                    : JSON.stringify({ error: '写入失败：当前没有可用的页面地址' });
+                    : JSON.stringify({ error: 'Write failed: no page address is available.' });
             }
 
             if (action === 'get') {
@@ -447,18 +462,19 @@ export const dispatchTool = async (
                 return JSON.stringify({
                     area,
                     data: safeParseObject(raw),
-                    note: '这是真实值（绕过拦截规则读的）。页面 JS 读到的可能被规则改写。',
+                    note: 'These are the real values, read past the tamper rules. '
+                        + 'Page JS may see values rewritten by those rules.',
                 });
             }
 
             const key = asString(args.key);
-            if (!key) return JSON.stringify({ error: '缺少 key' });
+            if (!key) return JSON.stringify({ error: 'Missing key.' });
 
             if (action === 'delete') {
                 const ok = await ctx.host.removeWebStorage(tab.id, area, key);
                 return ok
                     ? JSON.stringify({ deleted: true, area, key })
-                    : JSON.stringify({ error: '删除失败：页面可能已禁用存储，或没有可用的页面' });
+                    : JSON.stringify({ error: 'Delete failed: the page may have storage disabled, or no page is available.' });
             }
 
             // 到这里只剩 set（未知 action 已在入口拦掉）
@@ -469,7 +485,7 @@ export const dispatchTool = async (
             const ok = await ctx.host.writeWebStorage(tab.id, area, key, value);
             return ok
                 ? JSON.stringify({ saved: true, area, key, value })
-                : JSON.stringify({ error: '写入失败：页面可能已禁用存储或配额已满' });
+                : JSON.stringify({ error: 'Write failed: the page may have storage disabled or its quota is full.' });
         }
 
         case 'tokens': {
@@ -532,32 +548,34 @@ export const dispatchTool = async (
             }
 
             const token = asString(args.token);
-            if (!token) return JSON.stringify({ error: '缺少 token' });
+            if (!token) return JSON.stringify({ error: 'Missing token.' });
 
             if (action === 'decode') {
                 try {
                     const { header, payload } = decodeJwt(token);
                     return JSON.stringify({ header, payload });
                 } catch (e) {
-                    return JSON.stringify({ error: `解码失败：${errorText(e)}` });
+                    return JSON.stringify({ error: `Decode failed: ${errorText(e)}` });
                 }
             }
 
             // 到这里只剩 rewrite（未知 action 已在入口拦掉）
             const changes = args.changes;
             if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
-                return JSON.stringify({ error: '缺少 changes（要合并进 payload 的字段对象）' });
+                return JSON.stringify({
+                    error: 'Missing changes: an object of fields to merge into the payload.',
+                });
             }
 
             const area = asString(args.area) || 'local';
             const key = asString(args.key);
-            if (!key) return JSON.stringify({ error: '缺少 key（改完写回哪个位置）' });
+            if (!key) return JSON.stringify({ error: 'Missing key: where to write the rewritten token.' });
 
             let next: string;
             try {
                 next = rewriteJwtPayload(token, changes as Record<string, unknown>);
             } catch (e) {
-                return JSON.stringify({ error: `改写失败：${errorText(e)}` });
+                return JSON.stringify({ error: `Rewrite failed: ${errorText(e)}` });
             }
 
             if (area === 'cookie') {
@@ -567,10 +585,14 @@ export const dispatchTool = async (
                 const existing = findCookieByKey(list, key);
                 if (!existing) return JSON.stringify({ error: cookieKeyError(key) });
                 const ok = await ctx.host.setCookie(tab.id, { ...existing, value: next });
-                if (!ok) return JSON.stringify({ error: '写回失败：当前没有可用的页面地址' });
+                if (!ok) return JSON.stringify({ error: 'Write-back failed: no page address is available.' });
             } else if (area === 'local' || area === 'session') {
                 const ok = await ctx.host.writeWebStorage(tab.id, area, key, next);
-                if (!ok) return JSON.stringify({ error: '写回失败：页面可能已禁用存储或配额已满' });
+                if (!ok) {
+                    return JSON.stringify({
+                        error: 'Write-back failed: the page may have storage disabled or its quota is full.',
+                    });
+                }
             } else {
                 return JSON.stringify({ error: unknownAreaError(area) });
             }
@@ -580,7 +602,8 @@ export const dispatchTool = async (
                 area,
                 key,
                 token: next,
-                warning: '签名已失效 —— 签名覆盖的正是 payload，服务端验签就会拒绝。这是这类调试的固有前提。',
+                warning: 'The signature is now invalid: it covers the payload, so any server that verifies it '
+                    + 'will reject the token. That is inherent to this kind of debugging.',
             });
         }
 
@@ -621,10 +644,12 @@ export const dispatchTool = async (
              * —— 报错要**指名缺哪个**，模型才知道补什么。
              */
             if (action !== 'checkjs' && !relPath) {
-                return JSON.stringify({ error: '缺少 path（相对 sandbox 的路径，如 out/notes.md）' });
+                return JSON.stringify({
+                    error: 'Missing path: a path relative to the sandbox root, e.g. out/notes.md.',
+                });
             }
             if (action === 'checkjs' && content === undefined) {
-                return JSON.stringify({ error: '缺少 content（checkjs 要检查的 JS 源码）' });
+                return JSON.stringify({ error: 'Missing content: the JS source for checkjs to parse.' });
             }
             /**
              * write / lines 缺 content 必须报错，而不是当成空串写下去。
@@ -635,16 +660,18 @@ export const dispatchTool = async (
              */
             if ((action === 'write' || action === 'lines') && content === undefined) {
                 return JSON.stringify({
-                    error: `缺少 content（${action} 必须给要写入的文本；不给会当成空内容把文件清空）`,
+                    error: `Missing content: ${action} needs the text to write. `
+                        + 'Omitting it is an error, not an empty file.',
                 });
             }
             if (action === 'edit' && typeof args.old !== 'string') {
                 return JSON.stringify({
-                    error: '缺少 old（要被替换掉的原文，必须与文件里逐字一致）。要整份覆盖请用 write。',
+                    error: 'Missing old: the exact text to replace, matching the file verbatim. '
+                        + 'Use write for a full replacement.',
                 });
             }
             if (action === 'lines' && args.start === undefined) {
-                return JSON.stringify({ error: '缺少 start（起始行号，1 起）' });
+                return JSON.stringify({ error: 'Missing start: the 1-based first line of the range.' });
             }
 
             const request: SandboxRequest = {
@@ -666,7 +693,8 @@ export const dispatchTool = async (
                 // 桥断了 / 应用没开：这是环境故障，与参数写错是两件事，
                 // 回一句"未知错误"模型会反复改参数，而改参数永远好不了
                 return JSON.stringify({
-                    error: `本机沙箱不可用：${errorText(e)}。要确认桌面应用正在运行且插件已连上。`,
+                    error: `The local sandbox is unavailable: ${errorText(e)}. `
+                        + 'Check that the desktop app is running and the extension is connected.',
                 });
             }
 
@@ -675,6 +703,6 @@ export const dispatchTool = async (
         }
 
         default:
-            return JSON.stringify({ error: `未知工具：${String(tool)}` });
+            return JSON.stringify({ error: `Unknown tool: ${String(tool)}` });
     }
 };

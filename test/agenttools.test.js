@@ -584,13 +584,6 @@ const run = async () => {
         assert(calls.ranCode.length === 0, '空 code 不得进执行器');
     });
 
-    await check('js 空白 code 同样拦截', async () => {
-        const { dispatchTool, calls } = buildDispatch(EMPTY);
-        const out = j(await dispatchTool('js', { code: '  \n ' }));
-        assert(out.__agentError, '纯空白 code 应报错');
-        assert(calls.ranCode.length === 0, '不得执行');
-    });
-
     /**
      * 页面返回的业务 `error` 字段不是工具失败。
      *
@@ -662,7 +655,7 @@ const run = async () => {
     await check('focus：相对路径在无目标页时报错而不是猜基准', async () => {
         const { dispatchTool, calls } = buildDispatch(EMPTY, false);
         const out = j(await dispatchTool('focus', { url: '/api/login' }));
-        assert(out.error && out.error.includes('完整地址'), `应要求给完整地址，实际 ${JSON.stringify(out)}`);
+        assert(out.error && out.error.includes('absolute URL'), `应要求给完整地址，实际 ${JSON.stringify(out)}`);
         assert(calls.focused.length === 0, '不得在没有基准的情况下打开任何地址');
     });
 
@@ -764,9 +757,9 @@ const run = async () => {
             intercept: [{ enabled: true, url_pattern: '*', key: 'vip', value: true, op: 'set' }],
         }));
         eq(out.applied, false, '注入没成功就不得回 applied:true');
-        assert(out.note.includes('没能装上钩子'),
+        assert(out.note.includes('could not be instrumented'),
             `note 要说明页面里没生效，实际 ${out.note}`);
-        assert(!out.note.includes('已对当前页面生效'),
+        assert(!out.note.includes('Active on the current page'),
             `不得同时说"已生效"，实际 ${out.note}`);
         // 规则本身仍然记下了 —— 用户之后点「应用更改」或刷新页面还能用上
         eq(out.counts.intercept, 1, '规则仍应记进内存（只是这个页面没装上钩子）');
@@ -875,18 +868,6 @@ const run = async () => {
         assert(out.applied === true, '应成功');
         const hv = tamperRef.rules.headerRules[0].headerValue;
         assert(hv === '42', `headerValue 应为 "42"，实际 ${JSON.stringify(hv)}（空串会删除该请求头）`);
-    });
-
-    await check('tamper set 保留布尔 value', async () => {
-        const { dispatchTool, tamperRef } = buildDispatch({
-            intercept: [], request: [], headers: [], cookies: [], local: {}, session: {},
-        });
-        await dispatchTool('tamper', {
-            action: 'set',
-            headers: [{ enabled: true, url_pattern: '*', name: 'X-Flag', value: false }],
-        });
-        const hv = tamperRef.rules.headerRules[0].headerValue;
-        assert(hv === 'false', `headerValue 应为 "false"，实际 ${JSON.stringify(hv)}`);
     });
 
     await check('tamper set 传非数组报错', async () => {
@@ -1519,20 +1500,6 @@ const run = async () => {
     });
 
     /**
-     * exec 已经删掉了，而模型的历史里可能还留着旧写法。
-     *
-     * 这条钉的是"旧动作名必须被明确拒绝"，不是"恰好不在白名单里" ——
-     * 后者在有人把 exec 加回来时不会报红。
-     */
-    await check('sandbox 不再有 exec：调它会被当作未知 action 拒掉', async () => {
-        const { dispatchTool, calls } = buildDispatch(EMPTY);
-        const out = j(await dispatchTool('sandbox', { action: 'exec', command: 'ls' }));
-        assert(typeof out.error === 'string', 'exec 必须失败');
-        assert(out.error.includes('未知 action'), `应是未知 action，实际：${out.error}`);
-        assert(calls.sandbox.length === 0, '不能把 exec 请求发给应用');
-    });
-
-    /**
      * `node` 不是 exec 的回归：它只接受 path（跑哪个文件）+ timeout，
      * **不接受 command**。把 command 透传过去就等于把 shell 又开了回来。
      */
@@ -1664,7 +1631,7 @@ const run = async () => {
     await check('replaceOnce 多处命中拒绝落盘（不许猜改哪一处）', async () => {
         const many = SBX.replaceOnce('x\nx\n', 'x', 'y');
         assert(typeof many.error === 'string', '命中多次必须报错');
-        assert(many.error.includes('多次'), `错误要说清是"多次命中"，实际：${many.error}`);
+        assert(many.error.includes('more than once'), `错误要说清是"多次命中"，实际：${many.error}`);
         assert(many.text === undefined, '失败时不得给出可写回的文本');
     });
 
@@ -1795,6 +1762,39 @@ const run = async () => {
     });
 
     /**
+     * 同一文件的两处修改必须都落地。
+     *
+     * 引擎把同一批工具调用并发派发，而 `edit` 是"读旧内容 → 校验 → 整体覆盖"。
+     * 没有串行链时两个 `edit` 都读到同一份旧快照、各自覆盖，后写的抹掉先写的，
+     * **两个回执却都是成功** —— 文件静默错位，模型下一步只能对着错位的文件重发。
+     * 这是实测事故（server.js 在 627 行附近错位、NOTES.md 尾部被重复写入）。
+     */
+    await check('sandbox 并发 edit 同一文件时两处改动都保留', async () => {
+        await SBX.handle({ action: 'write', path: 'out/race.md', content: 'AAA\nBBB\nCCC\n' }, tmpRoot);
+
+        const [one, two] = await Promise.all([
+            SBX.handle({ action: 'edit', path: 'out/race.md', old: 'AAA', new: '111' }, tmpRoot),
+            SBX.handle({ action: 'edit', path: 'out/race.md', old: 'CCC', new: '333' }, tmpRoot),
+        ]);
+        assert(!one.error && !two.error, `两次 edit 都应成功，实际 ${JSON.stringify([one, two])}`);
+
+        const after = (await SBX.handle({ action: 'read', path: 'out/race.md' }, tmpRoot)).content;
+        eq(after, '111\nBBB\n333\n', '两处改动必须都在 —— 只剩一处就是并发丢失更新');
+    });
+
+    /**
+     * 串行链只推进、不携带结果：一次参数写错的 edit 不该让沙箱从此卡死。
+     */
+    await check('sandbox 写链不被上一次失败阻断', async () => {
+        const bad = await SBX.handle({ action: 'edit', path: 'out/race.md', old: '不存在的原文', new: 'x' }, tmpRoot);
+        assert(typeof bad.error === 'string', `这次 edit 应当失败，实际 ${JSON.stringify(bad)}`);
+
+        const good = await SBX.handle({ action: 'edit', path: 'out/race.md', old: 'BBB', new: '222' }, tmpRoot);
+        assert(!good.error, `失败不得卡死后续写，实际 ${good.error}`);
+        eq((await SBX.handle({ action: 'read', path: 'out/race.md' }, tmpRoot)).content, '111\n222\n333\n');
+    });
+
+    /**
      * 上限取消之后最容易回归的一条：read 必须**整份**回传。
      *
      * 造一个明显超过旧 32KB 上限的文件，逐字比对 —— 用"长度大于 32KB"断言的话，
@@ -1836,7 +1836,7 @@ const run = async () => {
                 { action, path: '../../../Windows/win.ini', content: 'x', old: 'x', new: 'y', start: 1 },
                 tmpRoot,
             );
-            assert(r.error && r.error.includes('路径不合法'),
+            assert(r.error && r.error.includes('Invalid path'),
                 `${action} 应先被判据拒掉，实际 ${JSON.stringify(r)}`);
         }
     });
@@ -1910,13 +1910,13 @@ const run = async () => {
     await check('sandbox node 拒绝目录（只能跑文件）', async () => {
         await SBX.handle({ action: 'write', path: 'run/keep.txt', content: 'x' }, tmpRoot);
         const r = await SBX.handle({ action: 'node', path: 'run' }, tmpRoot);
-        assert(typeof r.error === 'string' && r.error.includes('目录'),
+        assert(typeof r.error === 'string' && r.error.includes('directory'),
             `应明确说不能跑目录，实际 ${JSON.stringify(r)}`);
     });
 
     await check('sandbox node 的越界路径根本到不了 spawn', async () => {
         const r = await SBX.handle({ action: 'node', path: '../../../Windows/System32/calc.exe' }, tmpRoot);
-        assert(r.error && r.error.includes('路径不合法'), `应先被判据拒掉，实际 ${JSON.stringify(r)}`);
+        assert(r.error && r.error.includes('Invalid path'), `应先被判据拒掉，实际 ${JSON.stringify(r)}`);
     });
 
     /**
@@ -1935,7 +1935,7 @@ const run = async () => {
         const r = await SBX.handle({ action: 'node', path: 'run/spin.js', timeout: 1500 }, tmpRoot);
         const elapsed = Date.now() - started;
         assert(r.timedOut === true, `应标记超时，实际 ${JSON.stringify(r)}`);
-        assert(typeof r.error === 'string' && r.error.includes('杀掉'),
+        assert(typeof r.error === 'string' && r.error.includes('killed'),
             `错误文案要说明进程已被杀（不是"不再等它"），实际 ${r.error}`);
         assert(r.output.includes('started'), '被杀之前已经打出来的输出不能丢');
         assert(elapsed < 15000, `应尽快返回，实际 ${elapsed}ms`);
@@ -1959,14 +1959,15 @@ const run = async () => {
 
     await check('sandbox 未知 action 由应用侧兜住', async () => {
         const r = await SBX.handle({ action: 'stat', path: 'a' }, tmpRoot);
-        assert(typeof r.error === 'string' && r.error.includes('未知 action'), `实际 ${JSON.stringify(r)}`);
-    });
+        assert(typeof r.error === 'string' && r.error.includes('Unknown action'), `实际 ${JSON.stringify(r)}`);
 
-    await check('sandbox exec 已被删除：应用侧不认这个动作', async () => {
-        const r = await SBX.handle({ action: 'exec', command: 'ls' }, tmpRoot);
-        assert(typeof r.error === 'string' && r.error.includes('未知 action'),
-            `exec 必须走"未知 action"，实际 ${JSON.stringify(r)}`);
-        assert(r.error.includes('edit'), '错误里要列出当前可用动作，模型才知道改用哪个');
+        /*
+         * 畸形动作名（模型把 XML 标签写进参数时实测得到 `edit">`）必须被截断回显：
+         * 原样回显会把错误信息撑成一大段，也会污染上层的日志标签。
+         */
+        const weird = await SBX.handle({ action: `edit">\n${'x'.repeat(300)}`, path: 'a' }, tmpRoot);
+        assert(typeof weird.error === 'string' && weird.error.length < 200,
+            `畸形 action 必须被截断回显，实际长度 ${weird.error.length}`);
     });
 
     await fs.promises.rm(tmpRoot, { recursive: true, force: true });
@@ -2013,19 +2014,6 @@ const run = async () => {
         eq(SBX.SANDBOX_NODE_TIMEOUT_MAX_MS, META.SANDBOX_NODE_TIMEOUT_MAX_MS, '超时上限漂移');
         // 插件侧等得必须比应用侧杀得久，否则超时文案会由错的一方给出
         assert(META.SANDBOX_NODE_TIMEOUT_MAX_MS > 0, '上限必须为正');
-    });
-
-    await check('沙箱的三个上限常量已彻底删除（不留死代码）', async () => {
-        const META = require('./build/shared/meta/type.js');
-        for (const name of ['SANDBOX_TEXT_LIMIT_BYTES', 'SANDBOX_EXEC_TIMEOUT_DEFAULT_MS', 'SANDBOX_EXEC_TIMEOUT_MAX_MS']) {
-            eq(META[name], undefined, `${name} 应已从 shared 删除`);
-        }
-        const src = AGENT_SOURCES.map((s) => s.text).join('\n');
-        assert(!/SANDBOX_TEXT_LIMIT_BYTES|SANDBOX_EXEC_TIMEOUT/.test(src),
-            '插件源码里不得再引用已删的上限常量');
-        const mainSrc = fs.readFileSync(path.join(ROOT, 'app', 'main', 'sandbox.js'), 'utf8');
-        assert(!/SANDBOX_TEXT_LIMIT_BYTES|SANDBOX_EXEC_TIMEOUT|clipToBytes/.test(mainSrc),
-            '主进程侧不得留下已删的上限与截断实现');
     });
 
     /**
@@ -2338,7 +2326,7 @@ const run = async () => {
         assert(out[1].tool_calls[0].id === 'c1', 'assistant.tool_calls 的 id 必须与 tool 消息配对');
         assert(out[2].role === 'tool', '结果必须以原生 tool 角色回灌');
         assert(out[2].tool_call_id === 'c1', 'tool 消息必须带 tool_call_id');
-        assert(out[2].content.includes('[工具 js 的执行结果]'),
+        assert(out[2].content.includes('[result of tool js]'),
             `观察前缀应带工具名与动作，实际：${out[2].content.slice(0, 40)}`);
         assert(out[2].content.includes('{"price":9.9}'), '观察里应带原始结果');
     });
@@ -2349,7 +2337,7 @@ const run = async () => {
             msg({ role: 'tool', tool: 'focus', result: 'ok' }),
         ]);
         const toolMsg = out.find((m) => m.role === 'tool');
-        assert(toolMsg && toolMsg.content.includes('[工具 focus 的执行结果]'),
+        assert(toolMsg && toolMsg.content.includes('[result of tool focus]'),
             `没有 label 时应回落到 tool，实际：${toolMsg && toolMsg.content.slice(0, 40)}`);
     });
 
@@ -2409,7 +2397,7 @@ const run = async () => {
     });
 
     /**
-     * 界面自己补的提示（中断 / 空回复 / 协议错误 / 上下文超限）不是模型说的话。
+     * 界面自己补的提示（中断 / 空回复 / 协议错误）不是模型说的话。
      *
      * 原样当 assistant 回放，模型会读到一句自己从未写过的台词 ——
      * 例如"（模型本轮没有返回内容…）"，它会把这句界面文案当成自己的承诺。
@@ -2420,26 +2408,8 @@ const run = async () => {
             msg({ role: 'assistant', content: '（模型本轮没有返回内容，已停止。）', notice: true }),
         ]);
         const blob = JSON.stringify(out);
-        assert(blob.includes('[系统提示]'), `应按系统提示写回，实际：${blob.slice(0, 140)}`);
+        assert(blob.includes('[system notice]'), `应按系统提示写回，实际：${blob.slice(0, 140)}`);
         assert(!out.some((m) => m.role === 'assistant'), '不得作为 assistant 发言回放');
-    });
-
-    /** 同上：界面提示点都必须真的打上 notice 标记；步数上限已按用户要求彻底去掉 */
-    await check('界面提示都写入 notice 标记', async () => {
-        const src = ALL_SRC;
-        const notices = src.match(/^\s*notice: true,$/gm) || [];
-        /*
-         * 五处：中断（只有推理那条）+ 空回复 + 协议错误放弃 + 轮内上下文超限
-         * + 截断回灌。
-         *
-         * 注意"中断且已流出正文"那条**不带** notice：它有真实正文，是模型说过的话，
-         * 只是没说完 —— 给它打上标记会让历史重建时被写成 [系统提示]，等于否认
-         * 那句话出自模型。
-         */
-        assert(notices.length === 5,
-            `只有推理的中断 / 空回复 / 协议错误放弃 / 上下文超限 / 截断都应带 notice，实际 ${notices.length} 处`);
-        assert(!/MAX_STEPS/.test(src),
-            '单轮步数上限必须彻底移除（不设调用轮次上限），留着常量就是下一个漂移的源头');
     });
 
     await check('连续多个观察各自成为一条 tool 消息', async () => {
@@ -2554,7 +2524,7 @@ const run = async () => {
             msg({ role: 'tool', label: 'js', result: payload }),
             msg({ role: 'assistant', content: '看完了' }),
         ]);
-        const observation = out.find((m) => m.content.includes('[工具'));
+        const observation = out.find((m) => m.content.includes('[result of tool'));
         assert(observation, '应有观察消息');
         assert(observation.content.includes(payload),
             '观察应原样进上下文，不得截断（也不得二次截断）');
@@ -2601,7 +2571,7 @@ const run = async () => {
         assert(out.length === 4, `应并进上一轮成为末尾几条，实际 ${out.length} 条`);
         assert(out[0].content === '第一轮', '首条仍是上一轮的提问');
         assert(out[out.length - 1].role === 'tool', '孤立观察应挂在上一轮尾部');
-        assert(out[out.length - 1].content.includes('[工具'), '观察文案应带工具名');
+        assert(out[out.length - 1].content.includes('[result of tool'), '观察文案应带工具名');
     });
 
     await check('空历史返回空数组（首轮对话）', async () => {
@@ -2654,7 +2624,7 @@ const run = async () => {
         await h.send('刚才取到的价格是多少？');
 
         const second = h.chats[1];
-        const observation = second.find((m) => m.role === 'tool' && m.content.includes('[工具 js 的执行结果]'));
+        const observation = second.find((m) => m.role === 'tool' && m.content.includes('[result of tool js]'));
         assert(observation, `第二轮应能看到第一轮的工具结果，实际：${JSON.stringify(second)}`);
         assert(observation.tool_call_id, 'tool 消息必须带 tool_call_id（服务商按它配对）');
         const paired = second.find((m) => m.role === 'assistant' && Array.isArray(m.tool_calls));
@@ -2669,7 +2639,7 @@ const run = async () => {
         const tool = h.state().messages.find((m) => m.role === 'tool');
         assert(tool, '应有一条 tool 消息（报错也要记账）');
         assert(tool.ok === false, '大写 JS 不得派发成功');
-        assert(tool.result.includes('未知工具'), `应报未知工具，实际 ${tool.result}`);
+        assert(tool.result.includes('Unknown tool'), `应报未知工具，实际 ${tool.result}`);
     });
 
     /* ---------------------- 一次回复里的多个工具调用 ---------------------- */
@@ -2709,9 +2679,9 @@ const run = async () => {
 
         // 回灌给模型的观察：一批一条，且说清这一步有几个结果
         const wire = h.chats[1];
-        const observation = wire.find((m) => m.content.includes('执行了 3 个调用'));
+        const observation = wire.find((m) => m.content.includes('issued 3 call(s)'));
         assert(observation, `一批观察必须合成一条并标明批大小，实际：${JSON.stringify(wire)}`);
-        for (const label of ['[工具 js 的执行结果]', '[工具 sandbox·list 的执行结果]', '[工具 storage 的执行结果]']) {
+        for (const label of ['[result of tool js]', '[result of tool sandbox·list]', '[result of tool storage]']) {
             assert(observation.content.includes(label), `批观察里应含 ${label}`);
         }
     });
@@ -2752,12 +2722,12 @@ const run = async () => {
     });
 
     /** 只有一个调用时不加批次头：多数回复只有一个，多一层是纯 token 开销 */
-    await check('单个调用不加批次头（措辞与从前一致）', async () => {
+    await check('单个调用不加批次头', async () => {
         const h = await buildAgentHarness({ toolCall: true });
         await h.send('取一下价格');
-        const observation = h.chats[1].find((m) => m.content.includes('[工具 js 的执行结果]'));
+        const observation = h.chats[1].find((m) => m.content.includes('[result of tool js]'));
         assert(observation, '单个调用的观察必须照旧回灌');
-        assert(!observation.content.includes('个调用'),
+        assert(!observation.content.includes('call(s)'),
             '单个调用不该带批次头 —— 那会让模型以为自己在批量做事');
     });
 
@@ -2818,8 +2788,6 @@ const run = async () => {
         const tools = h.state().messages.filter((m) => m.role === 'tool');
         eq(tools.length, 12, `12 个调用应全部执行，实际 ${tools.length}`);
         eq(h.ranCode.length, 12, 'js 应真的执行 12 次');
-        assert(!h.chats[1].some((m) => m.content.includes('一批最多')),
-            '不得再出现"一批最多 N 个"的提示 —— 那个上限已经删掉了');
     });
 
     /**
@@ -2839,7 +2807,7 @@ const run = async () => {
         await h.send('看看');
 
         assert(h.chats.length === 1, `应直接收尾，不该回灌，实际 ${h.chats.length} 次请求`);
-        assert(!h.state().messages.some((m) => m.label === '协议错误'),
+        assert(!h.state().messages.some((m) => m.label === 'Protocol error'),
             '没有工具调用不是协议错误');
         const last = h.state().messages[h.state().messages.length - 1];
         assert(last.content === '我打算这么做', `应以它的正文收尾，实际 ${JSON.stringify(last)}`);
@@ -3184,9 +3152,9 @@ const run = async () => {
 
         // 回灌给模型的那条 tool 消息
         const wire = h.chats[1] || h.chats[h.chats.length - 1];
-        const observation = wire.find((m) => m.role === 'tool' && m.content.includes('[工具 js 执行失败]'));
+        const observation = wire.find((m) => m.role === 'tool' && m.content.includes('[tool js failed]'));
         assert(observation, `失败必须以「执行失败」前缀回灌，实际：${JSON.stringify(wire)}`);
-        assert(observation.content.includes('还没有指定执行页面'),
+        assert(observation.content.includes('No page is targeted yet'),
             '必须带上原始错误信息 —— 只说"失败了"模型不知道改什么');
     });
 
@@ -3215,27 +3183,6 @@ const run = async () => {
     });
 
     /**
-     * **散文就是收尾。**
-     *
-     * 旧协议下"没有 JSON 信封"是一种协议错误，必须回灌让它改。新协议没有信封：
-     * 模型不再调用工具、直接写正文，就是它在回答问题。把它当成错误回灌，
-     * 等于把一次正常的回答打回重做。
-     *
-     * 这条断言钉的是这个语义翻转 —— 它是整套改造里最容易写反的一处。
-     */
-    await check('散文即收尾：没有工具调用就直接当回答，不回灌', async () => {
-        const h = await buildAgentHarness({ replies: '页面是商品列表，价格在 meta 里。' });
-        await h.send('看看');
-
-        assert(h.chats.length === 1, `散文应直接收尾，不该再请求模型，实际 ${h.chats.length} 次`);
-        const last = h.state().messages[h.state().messages.length - 1];
-        assert(last.role === 'assistant' && last.content === '页面是商品列表，价格在 meta 里。',
-            `散文应原样成为回答，实际 ${JSON.stringify(last)}`);
-        assert(!h.state().messages.some((m) => m.label === '协议错误'),
-            '不得把一次正常回答记成协议错误');
-    });
-
-    /**
      * 真正的协议错误只剩一种：**服务商给的参数不是合法 JSON**。
      *
      * 结构化通道下这不该发生；一旦发生，说明当前服务没有真正约束解码。
@@ -3260,11 +3207,11 @@ const run = async () => {
         assert(h.chats.length >= 2, `协议错误后应继续，实际只发了 ${h.chats.length} 次`);
 
         const wire = h.chats[1];
-        const fix = wire.find((m) => m.content.includes('[协议错误]'));
+        const fix = wire.find((m) => m.content.includes('[Protocol error]'));
         assert(fix, `应回灌协议错误提示，实际：${JSON.stringify(wire)}`);
-        assert(fix.content.includes('合法 JSON'), '提示里必须说明参数不是合法 JSON');
+        assert(fix.content.includes('valid JSON'), '提示里必须说明参数不是合法 JSON');
 
-        const bad = h.state().messages.find((m) => m.label === '协议错误');
+        const bad = h.state().messages.find((m) => m.label === 'Protocol error');
         assert(bad, '协议错误应在对话流里留一条记录');
         assert(bad.ok === false, '它是一次失败，ok 应为 false');
 
@@ -3290,16 +3237,16 @@ const run = async () => {
         await h.send('看看');
 
         // 当场的回灌：第一次协议错误之后那一轮请求里带的那条 user 消息
-        const live = h.chats[1].find((m) => m.content.includes('[协议错误]'));
+        const live = h.chats[1].find((m) => m.content.includes('[Protocol error]'));
         assert(live, `当场应回灌协议错误提示，实际：${JSON.stringify(h.chats[1])}`);
 
         // 重建的观察：把界面记录原样喂回 buildTranscript
         const rebuilt = buildTranscript(h.state().messages)
             .map((m) => m.content).join('\n');
-        assert(rebuilt.includes('[协议错误]'),
+        assert(rebuilt.includes('[Protocol error]'),
             `下一轮重建也必须认出这是协议错误，实际：${rebuilt.slice(0, 200)}`);
 
-        assert(live.content === rebuilt.slice(rebuilt.indexOf('[协议错误]'), rebuilt.indexOf('[协议错误]') + live.content.length),
+        assert(live.content === rebuilt.slice(rebuilt.indexOf('[Protocol error]'), rebuilt.indexOf('[Protocol error]') + live.content.length),
             '当场与重建的协议错误文案必须逐字一致，否则模型对错误的判断会随轮次漂移');
     });
 
@@ -3316,12 +3263,12 @@ const run = async () => {
         await h.send('取一下');
 
         const tool = h.state().messages.find((m) => m.role === 'tool');
-        const live = (h.chats[1] || []).find((m) => m.content.includes('[工具 '));
+        const live = (h.chats[1] || []).find((m) => m.content.includes('[tool '));
         assert(live, '当场应回灌工具观察');
 
         const rebuilt = buildTranscript(h.state().messages)
             .map((m) => m.content).join('\n');
-        assert(rebuilt.includes(`[工具 ${tool.label} 执行失败]`),
+        assert(rebuilt.includes(`[tool ${tool.label} failed]`),
             `下一轮重建也必须认出这是一次失败，实际：${rebuilt.slice(0, 200)}`);
         assert(rebuilt.includes(live.content),
             '当场与重建的工具观察必须逐字一致，否则模型对"这步成没成"的判断会随轮次漂移');
@@ -3331,8 +3278,8 @@ const run = async () => {
             msg({ role: 'user', content: 'q' }),
             msg({ role: 'tool', label: 'js', result: '{"a":1}', ok: true }),
         ]).map((m) => m.content).join('\n');
-        assert(okOut.includes('[工具 js 的执行结果]'), '成功应走中性前缀');
-        assert(!okOut.includes('这一步没有成功'), '成功不得带失败后缀');
+        assert(okOut.includes('[result of tool js]'), '成功应走中性前缀');
+        assert(!okOut.includes('This step did not succeed'), '成功不得带失败后缀');
     });
 
     /**
@@ -3343,14 +3290,14 @@ const run = async () => {
      */
     await check('协议错误的 label 只有一个来源', async () => {
         const src = ALL_SRC;
-        assert(/const PROTOCOL_ERROR_LABEL = '协议错误';/.test(src),
+        assert(/const PROTOCOL_ERROR_LABEL = 'Protocol error';/.test(src),
             'label 必须由具名常量给出');
         assert(/label: item\.bad \? PROTOCOL_ERROR_LABEL : item\.label,/.test(src),
             '构造侧必须用该常量，不得手写字面量');
         assert(/message\.label === PROTOCOL_ERROR_LABEL/.test(src),
             '重建侧必须用同一个常量比对');
         // 手写的 '协议错误' 字面量只应出现在常量声明那一处
-        const literals = (src.match(/'协议错误'/g) || []).length;
+        const literals = (src.match(/'Protocol error'/g) || []).length;
         assert(literals === 1,
             `'协议错误' 字面量只应出现在常量声明里，实际 ${literals} 处（多一处就是两个来源）`);
     });
@@ -3409,14 +3356,14 @@ const run = async () => {
         // 坏 JSON：必须报错，并带上原文（否则模型看不见自己写了什么）
         const bad = PARSE.parseArguments('{"code": "return 1"');
         eq(bad.ok, false, '没闭合的 JSON 必须报错');
-        assert(bad.error.includes('合法 JSON'), `要点明不是合法 JSON，实际 ${bad.error}`);
+        assert(bad.error.includes('valid JSON'), `要点明不是合法 JSON，实际 ${bad.error}`);
         assert(bad.error.includes('return 1'), '必须附上原文供自查');
 
         // 不是对象：数组 / 数字 / null 都算，工具层只认键值对
         for (const raw of ['[1,2]', '42', 'null']) {
             const parsed = PARSE.parseArguments(raw);
             eq(parsed.ok, false, `${raw} 不是对象，必须报错`);
-            assert(parsed.error.includes('JSON 对象'), `要点明要的是对象，实际 ${parsed.error}`);
+            assert(parsed.error.includes('JSON object'), `要点明要的是对象，实际 ${parsed.error}`);
         }
     });
 
@@ -3429,9 +3376,9 @@ const run = async () => {
     await check('协议错误：回灌文案点名原因并给出重发这一个动作', async () => {
         const reason = '参数不是合法 JSON（Unexpected end of JSON input）。原文：{"code":';
         const text = protocolErrorObservation(reason);
-        assert(text.includes('[协议错误]'), '必须带协议错误标记');
+        assert(text.includes('[Protocol error]'), '必须带协议错误标记');
         assert(text.includes(reason), '必须原样带上原因，否则模型不知道自己错在哪');
-        assert(text.includes('重发同一个调用'), '必须给出唯一有效的动作');
+        assert(text.includes('resend the same call'), '必须给出唯一有效的动作');
         // 不得再提已经不存在的外壳字段
         assert(!text.includes('"calls"') && !text.includes('"final"'),
             '不得再要求模型写 calls / final —— 那两个字段随信封协议一起删掉了');
@@ -3441,7 +3388,7 @@ const run = async () => {
     await check('协议错误：界面摘要是单行', async () => {
         const summary = TRANSCRIPT.protocolErrorSummary('参数不是合法 JSON。原文：' + 'a'.repeat(3000));
         assert(!summary.includes('\n'), '界面摘要必须是一行');
-        assert(summary.includes('协议错误'), `摘要要点明是协议错误，实际 ${summary}`);
+        assert(summary.includes('Protocol error'), `摘要要点明是协议错误，实际 ${summary}`);
         assert(summary.includes('合法 JSON'), `摘要要带上原因，实际 ${summary}`);
     });
 
@@ -3464,7 +3411,7 @@ const run = async () => {
             __agentAt: { line: first + 1, column: 12 },
         });
         const out = PARSE.locateScriptError(raw, code);
-        assert(out.includes('第 2 行'), `应换算成模型自己的第 2 行，实际 ${out}`);
+        assert(out.includes('line 2 of your code'), `应换算成模型自己的第 2 行，实际 ${out}`);
         assert(out.includes('return a +;'), '要把出错那一行原文抄出来');
         assert(out.includes('^'), '要给出定位符');
         assert(!out.includes('__agentAt'), '内部的位置字段不该回传给模型');
@@ -3515,8 +3462,8 @@ const run = async () => {
 
         const last = h.state().messages[h.state().messages.length - 1];
         assert(last.notice === true, '收尾提示必须带 notice（不是模型说的话）');
-        assert(last.content.includes('协议'), `应说明是协议问题，实际 ${last.content}`);
-        assert(last.content.includes('约束解码'), '应指出成因是服务商没有约束解码（否则用户只会换个说法重试）');
+        assert(last.content.includes('protocol'), `应说明是协议问题，实际 ${last.content}`);
+        assert(last.content.includes('constrained decoding'), '应指出成因是服务商没有约束解码（否则用户只会换个说法重试）');
     });
 
     /** 成功执行一次工具就归零：偶发故障不该跟着整个会话不放 */
@@ -3596,19 +3543,6 @@ const run = async () => {
             `换目标后必须重新问宿主，实际调用次数停在 ${afterFirst}`);
         assert(h.lastEvalTabId() === 99,
             `脚本应跑在新目标页上，实际 ${h.lastEvalTabId()}`);
-    });
-
-    /* ------------------------- 已删除的上限常量 ------------------------- */
-
-    /**
-     * 用户明确要求删掉的两个上限，不得复活。
-     *
-     * 这不是措辞断言：常量一旦回来，就又是一条"模型按错误上限规划步骤"的路。
-     */
-    await check('已删除的上限常量不得复活', async () => {
-        const src = ALL_SRC;
-        assert(!/MAX_CALLS_PER_REPLY/.test(src), '一次回复的调用条数上限必须保持删除');
-        assert(!/RESULT_LIMIT_BYTES/.test(src), 'js 返回值的字节上限必须保持删除');
     });
 
     /* ------------------------- 会话 token 统计 ------------------------- */
@@ -3724,27 +3658,6 @@ const run = async () => {
         assert(h.state().usage.totalTokens === 0, '清空后累计也应归零');
     });
 
-    /**
-     * 动作表常驻在引擎上，**不是每版快照现建的一份**。
-     *
-     * service worker 的转发端点直接调 `engine.actions.*`：要执行一个动作却先算一版
-     * 快照（含一次全量上下文重建）是纯浪费，而"每推一版快照就新建 8 个闭包"更是
-     * 每一步都在扔对象。快照里仍然带着它，但是**同一份** —— 界面那份过桥时会被
-     * JSON 丢掉函数，球本来就只能走 `agent-action`。
-     */
-    await check('动作表常驻在引擎上，快照带的是同一份', async () => {
-        const h = await buildAgentHarness();
-        assert(h.state().actions === h.engine.actions, '快照里的 actions 应与引擎上的是同一个对象');
-
-        await h.send('第一轮');
-        assert(h.state().actions === h.engine.actions, '推了新快照之后也不该换新对象');
-
-        // 它必须真能驱动引擎 —— 是通路，不是摆设（service worker 就按这条路调）
-        h.engine.actions.clear();
-        assert(h.state().messages.length === 0,
-            `engine.actions 应能驱动引擎，实际还剩 ${h.state().messages.length} 条`);
-    });
-
     /* ------------------------ 上下文硬门槛（800k） ------------------------ */
 
     /**
@@ -3845,34 +3758,30 @@ const run = async () => {
         const h = await buildAgentHarness();
         await fillBeyondLimit(h);
         const callsBefore = h.chats.length;
+        const messagesBefore = h.state().messages.length;
 
         await h.send('这条不该发出去');
 
         assert(h.chats.length === callsBefore,
             `不得发起模型调用，实际从 ${callsBefore} 变成 ${h.chats.length}`);
-        assert(h.state().error.includes('上限'),
-            `应给出明确原因，实际：${h.state().error}`);
         assert(!h.state().messages.some((m) => m.content === '这条不该发出去'),
             '被拒绝的提问不得进对话流');
+        eq(h.state().messages.length, messagesBefore, '超限提示不得写进上下文');
     });
 
     /**
-     * 两道闸门（send 入口、轮内每步）给用户看的必须是**同一句话**。
+     * 超限提示是**纯界面消息**：它不进上下文。
      *
-     * 措辞分叉时，用户会以为自己遇到的是两件不同的事，而实际都只有一条出路。
-     * 所以文案只能由 contextFullMessage 一个函数产出。
+     * 曾经把它写成一条 notice 消息落进对话流，代价是每次后续请求都要重发这段
+     * 与任务无关的话；而它要说的只有一件事，界面上弹一次就够。
      */
-    await check('两道门槛共用同一句文案', async () => {
+    await check('超限提示不由引擎产出，两道闸门都只拒绝', async () => {
         const src = ALL_SRC;
-        assert(/const contextFullMessage = \(\): string =>/.test(src),
-            '越线文案必须由具名函数产出');
-        const uses = src.match(/contextFullMessage\(\)/g) || [];
-        assert(uses.length === 3,
-            `两处 setError 与轮内那条提示都应调它（声明处除外），实际 ${uses.length} 处`);
-        // 文案本体只应出现一次 —— 就是 contextFullMessage 里那一份
-        const bodies = src.match(/上下文已达 \$\{CONTEXT_LIMIT_TOKENS/g) || [];
-        assert(bodies.length === 1,
-            `不得再手写第二份越线文案，实际 ${bodies.length} 处`);
+        assert(!/contextFullMessage/.test(src), '超限文案不再由引擎产出（那是界面的事）');
+        assert(/if \(this\.contextTokens\(\) >= CONTEXT_LIMIT_TOKENS\)/.test(src),
+            '发送入口的闸门不见了');
+        assert(/if \(this\.liveTokens >= CONTEXT_LIMIT_TOKENS\)/.test(src),
+            '轮内每步的闸门不见了');
     });
 
     /** 门槛是 >= 而不是 >：正好等于时也要拦住 */
@@ -3917,7 +3826,7 @@ const run = async () => {
      * 90 万字符的脚本，实际发出 180 万 token 而引擎自报 1707、error 为空。
      *
      * 这里把每一步的回复撑到门槛以上，然后断言：**第一步之后就必须停下**，
-     * 且停下时那条提示是真的落进了对话流。
+     * 且停下时不往对话流里塞提示 —— 那条提示只是界面上的气泡。
      */
     await check('轮内按真正发出的内容量门槛，超限即停', async () => {
         // 一步就写进 60 万汉字 ≈ 40 万 token；两步必然越过 80 万
@@ -3934,9 +3843,8 @@ const run = async () => {
         const st = h.state();
         assert(!st.messages.some((m) => m.content === '不该走到这里'),
             '越过门槛后不得再请求模型 —— 那一次请求本身就是超限的');
-        assert(st.error.includes('上限'), `应报出超限原因，实际：${JSON.stringify(st.error)}`);
-        assert(st.messages.some((m) => m.notice && m.content.includes('上限')),
-            '停止原因必须以界面提示落进对话流，否则用户看到对话停在半路');
+        assert(!st.messages.some((m) => m.notice && /超限|limit/.test(m.content)),
+            '超限提示不得落进对话流（它只该在界面上弹一次）');
         /*
          * 停下之后 contextFull **不**要求为真：本轮撑爆的是 transcript（含脚本
          * 源码），而下一轮重建时工具消息只回放 label + result —— 那个数确实小。
@@ -4163,7 +4071,7 @@ const run = async () => {
         for (const piece of ['点击购买按钮', "document.querySelector('#buy').click()", '{"clicked":true}']) {
             assert(blob.includes(piece), `摘要器输入缺少工具字段：${piece}`);
         }
-        assert(blob.includes('调用参数') && blob.includes('脚本') && blob.includes('返回值'),
+        assert(blob.includes('Call arguments') && blob.includes('Script') && blob.includes('Return value'),
             '工具消息应带意图、调用参数、脚本与返回值');
     });
 

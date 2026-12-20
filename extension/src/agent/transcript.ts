@@ -22,7 +22,7 @@ import { COMPACT_PREFIX } from './prompt';
  * 服务商要求每条 `tool` 消息都由一个 `tool_call_id` 指回 assistant 那条带
  * `tool_calls` 的消息。旧协议没有 tool 角色（JSON 信封里没有这个概念），工具结果
  * 只能伪装成 user 消息塞回历史 —— 而那样模型读不出"这是工具说的还是用户说的"，
- * 只能靠 `[工具 X 的执行结果]` 这类**文本前缀**去猜。现在这层猜测由协议承担。
+ * 只能靠 `[result of tool X]` 这类**文本前缀**去猜。现在这层猜测由协议承担。
  *
  * ## 措辞必须逐字共用
  *
@@ -75,7 +75,7 @@ const splitRounds = (messages: AgentMessage[]): AgentMessage[][] => {
  * JSON 语法坏 / calls 坏了 / 少了字段）随信封协议一起消失了 —— 那些形状在
  * 结构化通道下根本不存在。
  */
-export const PROTOCOL_ERROR_LABEL = '协议错误';
+export const PROTOCOL_ERROR_LABEL = 'Protocol error';
 
 /**
  * 界面上那条协议错误记录的**一行摘要**。
@@ -84,7 +84,7 @@ export const PROTOCOL_ERROR_LABEL = '协议错误';
  * 回灌要带原文让模型自查，而这条是给人看的 —— 原文动辄几千字，贴上去会把
  * 对话流冲得没法读，用户也判断不出错在哪。
  */
-export const protocolErrorSummary = (reason: string): string => `协议错误：${reason}`;
+export const protocolErrorSummary = (reason: string): string => `Protocol error: ${reason}`;
 
 /**
  * 协议错误的回灌文案。
@@ -103,9 +103,10 @@ export const protocolErrorSummary = (reason: string): string => `协议错误：
  * 进了文案就没法从消息本身重建（重建时无从知道当时是第几次），
  * 而这正是两处措辞开始分叉的起点。
  */
-export const protocolErrorObservation = (reason: string): string => '[协议错误] 这一步没能执行。'
-    + `具体是：${reason}`
-    + ' 工具调用的参数由协议层生成，正常不会坏 —— 遇到这条就按上面的原因改一次，重发同一个调用。';
+export const protocolErrorObservation = (reason: string): string => '[Protocol error] This step could not run. '
+    + `Reason: ${reason}`
+    + ' Tool-call arguments are produced by the protocol layer and should not break. '
+    + 'Fix it once according to the reason above, then resend the same call.';
 
 /**
  * 工具观察的回灌文案：**只由这一个函数产出**。
@@ -119,10 +120,11 @@ export const protocolErrorObservation = (reason: string): string => '[协议错�
  * 后半句"不要原样重试"是必要的 —— 只说失败了，模型最常见的反应是把同样的调用再发一遍。
  */
 export const toolObservation = (label: string, result: string, ok: boolean): string => {
-    const body = result || '(空)';
+    const body = result || '(empty)';
     return ok
-        ? `[工具 ${label} 的执行结果]\n${body}`
-        : `[工具 ${label} 执行失败]\n${body}\n\n这一步没有成功。请根据上面的错误信息修正参数或换一条路，不要原样重试。`;
+        ? `[result of tool ${label}]\n${body}`
+        : `[tool ${label} failed]\n${body}\n\nThis step did not succeed. Fix the arguments or take another route `
+            + 'based on the error above; do not resend the same call unchanged.';
 };
 
 /**
@@ -139,8 +141,8 @@ export const batchObservation = (items: { label: string; result: string; ok: boo
     if (items.length === 1) return toolObservation(items[0].label, items[0].result, items[0].ok);
 
     const failed = items.filter((i) => !i.ok).length;
-    const head = `[本步执行了 ${items.length} 个调用，结果如下；`
-        + (failed ? `其中 ${failed} 个失败。` : '全部成功。');
+    const head = `[this step issued ${items.length} call(s); results below; `
+        + (failed ? `${failed} of them failed.` : 'all of them succeeded.');
     return `${head}\n\n${items.map((i) => toolObservation(i.label, i.result, i.ok)).join('\n\n')}`;
 };
 
@@ -204,7 +206,7 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
             if (!message.content) continue;
             if (message.notice) {
                 // 界面补的提示不是模型说的话，原样回放等于让它读到一句自己从未写过的台词
-                notes.push(`[系统提示] ${message.content}`);
+                notes.push(`[system notice] ${message.content}`);
             } else {
                 out.push({ role: 'assistant', content: message.content });
             }
@@ -212,7 +214,7 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
         }
 
         // 工具消息
-        const label = message.label || message.tool || '未知';
+        const label = message.label || message.tool || 'unknown';
         const callId = message.callId || `rebuilt_${message.id}`;
 
         /*

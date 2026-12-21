@@ -1,0 +1,73 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8790,
+    "extraPorts": [8787],
+    "apiKey": ""
+  },
+  "routing": {
+    "defaultProvider": "qwen"
+  },
+  "log": {
+    "level": "debug",
+    "fileLevel": "trace",
+    "dir": "logs"
+  },
+  "data": {
+    "dir": "data"
+  },
+  "qwen": {
+    "models": [
+      "qwen3.8-max",
+      "qwen3.7-max",
+      "qwen3.7-plus",
+      "qwen3.8-omni-flash",
+      "qwen3.5-omni-plus",
+      "qwen4-max"
+    ],
+    "upstream": {
+      "baseUrl": "https://chat.qwen.ai",
+      "model": "qwen3.8-max",
+      "chatMode": "normal",
+      "chatType": "t2t",
+      "subChatType": "t2t",
+      "version": "2.1",
+      "apiVersion": "0.3.67",
+      "idleTimeoutMs": 180000,
+      "thinkingEnabled": false
+    },
+    "page": {
+      "pollTimeoutMs": 25000,
+      "requestTtlMs": 120000
+    }
+  },
+  "chatglm": {
+    "models": [
+      "glm-5.4",
+      "glm-5.3",
+      "glm-5.3-flash"
+    ],
+    "upstream": {
+      "baseUrl": "https://chatglm.cn",
+      "assistantId": "65940acff94777010aa6b796",
+      "chatMode": "main_chat",
+      "chatPath": "/chatglm/agent-api/chat/stream",
+      "defaultModel": "glm-5.4",
+      "defaultReasoningEffort": "high",
+      "platform": "pc",
+      "appVersion": "0.0.1",
+      "networkSearch": false,
+      "injectSystem": true,
+      "injectHistory": true,
+      "reuseSession": false,
+      "includeReasoning": true,
+      "requestTimeoutMs": 180000
+    },
+    "auth": {
+      "refreshMarginMs": 300000
+    },
+    "session": {
+      "max": 2000
+    }
+  }
+}

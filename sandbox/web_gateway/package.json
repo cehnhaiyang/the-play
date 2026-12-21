@@ -1,0 +1,16 @@
+{
+  "name": "web-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "统一本地网关：把 chat.qwen.ai 与 chatglm.cn 的对话接口包装成 OpenAI 兼容 API（qwen 走页内转发，chatglm 走 Node 直连）",
+  "main": "src/main.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "check": "node --check src/main.js"
+  },
+  "dependencies": {}
+}

@@ -21,7 +21,7 @@
     // 构建号: 每次改动本文件或 page.js 都必须手动 +1。
     // 用途: 它随轮询上报, relay 在 /doctor 里回显, 于是"扩展是否已重载"成为可查事实 ——
     //   此前多次在用户重载前就发测试, 跑的是旧码却把结果当成新码的结论, 结论因此作废。
-    var BUILD = 22;
+    var BUILD = 25;
     var polling = false;
     var pendingResult = null;   // {id, thinking, text, served} 等待回传
     var videoWaiters = {};      // id -> resolve, 等待 page.js 回捞视频结果
@@ -214,7 +214,7 @@
                             post({ __ga: 'probe', id: task.id, prompt: task.prompt || '' });
                         } else {
                             console.log(LOG, '派发任务', task.id, task.model, task.level, task.tool);
-                            post({ __ga: 'task', task: task });
+                            post({ __ga: 'task', task: task, direct: task.direct !== false });
                         }
                     }
                     next();

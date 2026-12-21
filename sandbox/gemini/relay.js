@@ -318,8 +318,9 @@ function handler(req, res) {
     // 预检: 发测试前先确认"扩展已重载到新码", 避免把旧码结果当成新码结论。
     //   EXPECT_BUILD 是 relay 侧期望的构建号, 与 bridge.js 的 BUILD 必须一致。
     if (path === '/doctor') {
-        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 22;
-        const EXPECT_PB = Number(process.env.EXPECT_PB) || 30;
+        // 构建号随本次修复同步 +1: 否则 /doctor 会拿旧号比对, 把"已重载"误报成"仍是旧码"。
+        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 25;
+        const EXPECT_PB = Number(process.env.EXPECT_PB) || 35;
         const ok = agentOnline() && lastBuild === EXPECT_BUILD && lastPageBuild === EXPECT_PB;
         const why = !agentOnline() ? '扩展未连上: 检查 gemini 页面是否打开、扩展是否已加载'
             : (lastBuild !== EXPECT_BUILD ? 'bridge.js 仍是旧码(见 build): 在 chrome://extensions 重新加载扩展'
@@ -570,7 +571,9 @@ function handler(req, res) {
             res.end();
             return;
         }
-        const model = N.model || '3.8 Flash';
+        // 默认模式档改为「自动」。原来默认 '3.8 Flash' —— 那个模型在当前账号(免费)的
+        //   菜单里已经不存在了, page.js 侧解析不到会原样透传成一个无效 mode id。
+        const model = N.model || 'auto';
         const level = VALID_LEVELS[N.level] ? N.level : 'High';
         const tool = isProbe ? '(probe)' : ROUTE_TOOL[path];
         const tStart = Date.now();

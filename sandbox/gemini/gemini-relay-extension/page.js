@@ -10,7 +10,7 @@
     // page.js 的独立版本号: bridge 的 BUILD 只证明 bridge 重载了, 证明不了本文件也重载了
     //   —— 两者是分开注入的 content script, 实测出现过 bridge 已是新码而 page.js 仍是旧码。
     //   每个回传都带上它, 于是"跑的是哪版 page.js"成为可查事实。
-    var PB = 30;
+    var PB = 35;
     // 守卫改为"版本比较"而非"存在即退出"。
     //   旧写法 `if (window.__GA_PAGE) return;` 的代价是: 重载扩展后旧实例仍在页面里占着标记,
     //   新实例一进来就被挡掉, 于是新代码永远跑不起来(实测: 消息收到了却回不出 report)。
@@ -260,7 +260,46 @@
         return { text: tx.join(NL), thinking: th.join(NL + NL), served: served, conv: conv, sctx: sctx.join(',') };
     }
 
-    var MODE = { '3.5 Flash-Lite': '8c46e95b1a07cecc', '3.8 Flash': '56fdd199312815e2', '3.1 Pro': 'e6fa609c3fa255c0', '4 Argon': '95a4c0abcba24364' };
+    // 模型档位表：对外只接受 4 个名字 —— auto / flash-lite / flash / pro。
+    //   一律映射到官方「基础(BASIC)」档 id，避免落到需要付费的 PLUS / ADVANCED 档。
+    //   auto 与 flash-lite 在免费账号是同一个底层 id（自动档 = flash-lite）。
+    //   实测菜单(中文/免费)：自动 = data-mode-id cf41b0e0dd7d53e5，其余三档带 lock。
+    var TIER = {
+        'auto':       { modeId: 'cf41b0e0dd7d53e5', modelNum: 6, capTail: 1 },
+        'flash-lite': { modeId: 'cf41b0e0dd7d53e5', modelNum: 6, capTail: 1 },
+        'flash':      { modeId: 'fbb127bbb056c959', modelNum: 1, capTail: 1 },
+        'pro':        { modeId: '9d8ca3786ebdfbea', modelNum: 3, capTail: 1 }
+    };
+    var TIER_DEFAULT = 'auto';
+    // 归一化前端传来的 model：只认上述 4 个名字（含少量别名与原始 id 兜底）。
+    function normalizeTier(model) {
+        var k = String(model == null ? '' : model).trim().toLowerCase();
+        if (!k) return TIER_DEFAULT;
+        if (TIER[k]) return k;
+        if (/^(gemini[-_ ]?)?flash[-_ ]?lite$/.test(k) || k === 'lite') return 'flash-lite';
+        if (/^(gemini[-_ ]?)?flash$/.test(k)) return 'flash';
+        if (/^(gemini[-_ ]?)?pro$/.test(k)) return 'pro';
+        for (var t in TIER) { if (TIER[t].modeId === k) return t; }
+        return null;
+    }
+    function tierSpec(model) {
+        var t = normalizeTier(model);
+        if (!t) return null;
+        var s = TIER[t];
+        return { tier: t, modeId: s.modeId, modelNum: s.modelNum, capTail: s.capTail };
+    }
+    // 旧 DOM 路(直连关闭时)仍用这张表把名字映射成 data-mode-id；保持向后兼容。
+    var MODE = {
+        auto: 'cf41b0e0dd7d53e5', 'flash-lite': 'cf41b0e0dd7d53e5', flash: 'fbb127bbb056c959', pro: '9d8ca3786ebdfbea'
+    };
+    var MODE_DEFAULT = 'auto';
+    function resolveModeId(model) {
+        var sp = tierSpec(model);
+        if (sp) return sp.modeId;
+        var k = String(model == null ? '' : model).trim();
+        if (/^upsell_/i.test(k) || /^[0-9a-f]{16}$/i.test(k)) return k;
+        return MODE[MODE_DEFAULT];
+    }
     var LVL = { Low: 1, Medium: 4, High: 2 };
     var TOOL = { none: null, Canvas: 2, 'Create image': 14, 'Create video': 11, 'Create music': 21 };
     var IDX = '/u/0';
@@ -304,7 +343,7 @@
                 return rpcOne(tag, len, idx, val).then(function (r) { out.push(r); });
             });
         }
-        add('model', 100, 99, MODE[model] || model);                 // 模型: 账号级
+        add('model', 100, 99, resolveModeId(model));                 // 模型: 账号级
         add('level', 265, 264, LVL[level] == null ? 1 : LVL[level]); // 等级: 会话级
         add('tool', 45, 44, TOOL[tool] == null ? null : TOOL[tool]); // 工具: 会话级, 标量单选
         return chain.then(function () { return out; });
@@ -314,13 +353,72 @@
     //   (越界长度 a0len=44、空掩码 a2=[] 都能返回 OK)。
     // 唯一被 reload 对照实验证明有效的判据是 UI 渲染态 —— 模型 pill 的 aria-label
     //   与工具 chip 的 aria-checked。UI 由同一状态源渲染, 读它即等于读服务端会话态。
-    function uiPill() {
-        var bs = document.querySelectorAll('button');
-        for (var i = 0; i < bs.length; i++) {
-            var al = bs[i].getAttribute('aria-label') || '';
-            if (al.indexOf('Open mode picker') >= 0) return al.replace('Open mode picker, currently ', '').trim();
+    // 模式 pill 的按钮。判据全走结构属性 —— 旧写法匹配的是 aria-label 里的英文
+    //   "Open mode picker", 而中文界面下它是「打开模式选择器，当前模式为“自动”」,
+    //   一条也匹配不上: pill 恒为 '-', served 恒为 null, clickModeItem 每轮都误报 NONE
+    //   从而触发那条已被证明无效的纯 RPC 注入回退。换语言就失效的病根就在这里。
+    function pillButton() {
+        var p = document.querySelector('button[data-test-id="bard-mode-menu-button"]');
+        if (p) return p;
+        // 退一步: jslog 里带 BardVeMetadataKey 的「按钮」就是模式 pill。
+        //   必须限定 button 并跳过 body/html —— 实测 <body> 的 jslog 里也带同一个 key,
+        //   值是 [[null,...,1]], 里面没有 mode id; 无脑扫 [jslog] 会先命中 body,
+        //   结果既拿不到 mode id(mode=? ), 还会把 body 当按钮去 click。
+        //   另: 进入某个对话后, 输入区那个 pill 会失去 data-test-id="bard-mode-menu-button",
+        //   所以这条 jslog 兜底不是可选项, 是唯一能定位到它的路径。
+        var ps = document.querySelectorAll('button[jslog]');
+        for (var i = 0; i < ps.length; i++) {
+            if (/BardVeMetadataKey/.test(ps[i].getAttribute('jslog') || '')) return ps[i];
         }
-        return '-';
+        var all = document.querySelectorAll('[jslog]');
+        for (var j = 0; j < all.length; j++) {
+            var tn = all[j].tagName ? String(all[j].tagName).toLowerCase() : '';
+            if (tn === 'body' || tn === 'html') continue;
+            if (/BardVeMetadataKey/.test(all[j].getAttribute('jslog') || '')) return all[j];
+        }
+        return null;
+    }
+    // pill 的可读文案(主标题 + 副标题)。免费账号只有「自动」, 付费档是
+    //   「更深入的分析 / Neon」这类**分类名**, 不是模型名 —— 故它只能当实况显示,
+    //   不能拿来反推模型。
+    function uiPill() {
+        var b = pillButton();
+        if (!b) return '-';
+        var cont = b.querySelector('[data-test-id="logo-pill-label-container"]') || b;
+        var parts = [];
+        var pri = cont.querySelector('.picker-primary-text');
+        var sec = cont.querySelector('.picker-secondary-text');
+        if (pri && (pri.textContent || '').trim()) parts.push(pri.textContent.trim());
+        if (sec && (sec.textContent || '').trim()) parts.push(sec.textContent.trim());
+        if (!parts.length) {
+            var t = (cont.textContent || '').replace(/\s+/g, ' ').trim();
+            if (t) parts.push(t);
+        }
+        if (!parts.length) {
+            var al = b.getAttribute('aria-label') || '';
+            if (al) return al;          // 本地化的兜底, 只求可读
+            return '-';
+        }
+        return parts.join(' ');
+    }
+    // 当前模式的 id(data-mode-id 空间)。来源: pill 按钮 jslog 里的 BardVeMetadataKey ——
+    //   它是 base64 的 JSON, 实测形如 [null,...,["cf41b0e0dd7d53e5"]], 末项即当前选中
+    //   模式的 data-mode-id(已与菜单里 aria-checked 项逐位对照验证相同)。
+    //   为什么用它: 它是服务端下发的稳定标识, **不随界面语言变化**, 这才是能当判据的东西。
+    function uiModeId() {
+        var b = pillButton();
+        if (!b) return null;
+        var m = /BardVeMetadataKey:([A-Za-z0-9+/=]+)/.exec(b.getAttribute('jslog') || '');
+        if (!m) return null;
+        try {
+            var arr = JSON.parse(atob(m[1]));
+            var ids = [];
+            (function walk(v) {
+                if (typeof v === 'string' && v.length >= 6) ids.push(v);
+                else if (Array.isArray(v)) for (var i = 0; i < v.length; i++) walk(v[i]);
+            })(arr);
+            return ids[0] || null;
+        } catch (e) { return null; }
     }
     // ── served/conv 兜底来源(方案B: 绕开易变的私有响应字段) ────────────────
     // 为什么不再只靠 scan(): 新版生成响应走 batchexecute + 不透明 rpcid, 旧版固定字段位
@@ -355,15 +453,15 @@
     // 把 pill 文案反查回 MODE 的内部名(如 Gemini Pro -> 3.1 Pro)。
     //   按「最后一段词」匹配: Pro / Argon / Flash / Flash-Lite 彼此可区分;
     //   匹配不到就原样返回 pill 文案 —— 宁可给出可读实况, 也不编一个假模型名。
+    // served = 当前生效模式的 id, 不再反推模型名。
+    //   为什么改语义: 免费账号的 pill 只显示「自动」这类分类名, 拿分类名去匹配
+    //   旧的模型名表(3.1 Pro / 3.8 Flash …)恒不中 —— 那样 served 会退化成一句界面文案,
+    //   一换语言就变, 与本次要修的病根同源。mode id 是稳定标识, 可直接当判据。
     function servedFromUI() {
+        var id = uiModeId();
+        if (id) return id;
         var p = uiPill();
-        if (!p || p === '-') return null;
-        var pl = p.toLowerCase();
-        for (var k in MODE) {
-            var tail = k.split(' ').pop().toLowerCase();
-            if (tail && pl.indexOf(tail) >= 0) return k;
-        }
-        return p;
+        return (p && p !== '-') ? p : null;
     }
     function fillServedConv(sc) {
         if (!sc || typeof sc !== 'object') return sc;
@@ -371,37 +469,96 @@
         try { if (!sc.served) sc.served = servedFromUI(); } catch (e) { }
         return sc;
     }
-    // 工具 chip 只在抽屉展开时存在/可见; 未展开读不到, 故区分 CLOSED 并支持主动展开。
-    //   真机结构(文档 2316): toolbox-drawer-item 内 <button role=menuitemcheckbox aria-checked>。
+    // 工具抽屉按钮: 按图标名找。中文界面下 aria-label 是「上传和工具」,
+    //   旧写法搜英文 'Upload & tools' 恒失配(永远返回 null)。
+    //   实测该按钮内含 <mat-icon data-mat-icon-name="plus">, 图标名不随语言变。
     function toolDrawerButton() {
-        var bs = document.querySelectorAll('button,[aria-label]');
-        for (var i = 0; i < bs.length; i++) {
-            if ((bs[i].getAttribute('aria-label') || '').indexOf('Upload & tools') >= 0) return bs[i];
+        var area = document.querySelector('input-area-v2') || document.querySelector('.input-area-container') || document.body;
+        var bs = area.querySelectorAll('button,gem-icon-button');
+        var i;
+        for (i = 0; i < bs.length; i++) {
+            if (bs[i].querySelector('mat-icon[data-mat-icon-name="plus"]') && bs[i].getAttribute('aria-haspopup') === 'menu') return bs[i];
+        }
+        for (i = 0; i < bs.length; i++) {
+            if (bs[i].querySelector('mat-icon[data-mat-icon-name="plus"]')) return bs[i];
+        }
+        var re = /上传和工具|Upload\s*&\s*tools|ツール/i;
+        for (i = 0; i < bs.length; i++) {
+            if (re.test(bs[i].getAttribute('aria-label') || '')) return bs[i];
         }
         return null;
     }
+    // 可勾选的工具项。新版抽屉里已经没有 toolbox-drawer-item 了(实测 0 个),
+    //   换成了 cdk-overlay 里的 gem-menu-item[role=menuitemcheckbox], 每项带一个
+    //   mat-icon[data-mat-icon-name]。工具身份一律认图标名, 不认可见文案。
+    // 只算「真的显示着」的项。实测: 抽屉关闭后节点会被卸载(panes 宽 0、项 0),
+    //   但 overlay 的销毁时机由 Angular 控制, 偶尔会留一帧残影 ——
+    //   若把残影当"抽屉开着", 就会在关闭态下读到 none-checked 而不是 CLOSED,
+    //   于是"没展开"与"展开了但没选中"这两件事分不开。
+    function toolChipNodes() {
+        var es = document.querySelectorAll('.cdk-overlay-pane gem-menu-item[role="menuitemcheckbox"], .cdk-overlay-pane [role="menuitemcheckbox"]');
+        var out = [];
+        for (var i = 0; i < es.length; i++) {
+            var r = es[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) out.push(es[i]);
+        }
+        return out;
+    }
+    function chipIdOf(el) {
+        var ic = el ? el.querySelector('mat-icon[data-mat-icon-name]') : null;
+        return ic ? (ic.getAttribute('data-mat-icon-name') || '') : '';
+    }
+    // 「更多工具」这类二级菜单入口。实测: Canvas / Deep Research / 学习辅导 并不在
+    //   抽屉一级, 要再点一层 aria-haspopup="menu" 的条目(带 chevron_right 图标)才出现。
+    //   旧代码只有一个层级, 所以这类工具永远找不到 —— 属于同类的"结构已变"问题。
+    function submenuTrigger() {
+        var es = document.querySelectorAll('.cdk-overlay-pane gem-menu-item, .cdk-overlay-pane [role="menuitem"]');
+        for (var i = 0; i < es.length; i++) {
+            if (es[i].getAttribute('aria-haspopup') !== 'menu') continue;
+            if (es[i].getAttribute('aria-checked') === 'true') continue;
+            if (es[i].querySelector('mat-icon[data-mat-icon-name="chevron_right"]')) return es[i];
+        }
+        return null;
+    }
+    function openSubmenu() {
+        var t = submenuTrigger();
+        if (!t) return Promise.resolve(false);
+        var before = toolChipNodes().length;
+        try { t.click(); } catch (e) { }
+        return waitFor(function () { return toolChipNodes().length > before ? true : null; }, 1500)
+            .then(function (ok) { return !!ok; });
+    }
+    function chipList() {
+        var cs = toolChipNodes(), out = [];
+        for (var i = 0; i < cs.length; i++) out.push(chipIdOf(cs[i]) || '?');
+        return out.join(',') || 'none';
+    }
     function uiChips() {
-        var cs = document.querySelectorAll('toolbox-drawer-item');
+        var cs = toolChipNodes();
         if (!cs.length) return 'CLOSED';
         var out = [];
         for (var i = 0; i < cs.length; i++) {
-            var b = cs[i].querySelector('[role=menuitemcheckbox]') || cs[i];
-            var t = (cs[i].textContent || '').trim().slice(0, 12);
-            if (b.getAttribute('aria-checked') === 'true') out.push(t);
+            if (cs[i].getAttribute('aria-checked') === 'true') {
+                out.push(chipIdOf(cs[i]) || (cs[i].textContent || '').replace(/\s+/g, ' ').trim().slice(0, 12));
+            }
         }
         return out.length ? out.join('+') : 'none-checked';
     }
-    // 展开工具抽屉后再读 —— 否则永远是 CLOSED, 等于没有判据
+    // 展开工具抽屉后再读 —— 否则永远是 CLOSED, 等于没有判据。
+    //   读完恢复原状: 只读探针不该把抽屉留在展开态(会挡住后续点击)。
     function uiChipsExpanded() {
+        if (toolChipNodes().length) return Promise.resolve(uiChips());
         var b = toolDrawerButton();
         if (!b) return Promise.resolve('NO_DRAWER_BTN(' + uiChips() + ')');
         var wasOpen = b.getAttribute('aria-expanded') === 'true';
-        if (!wasOpen) {
-            try { b.click(); } catch (e) { }
-            return waitFor(function () { return document.querySelectorAll('toolbox-drawer-item').length ? true : null; }, 2500)
-                .then(function () { return uiChips(); });
-        }
-        return Promise.resolve(uiChips());
+        if (!wasOpen) { try { b.click(); } catch (e) { } }
+        return waitFor(function () { return toolChipNodes().length ? true : null; }, 2500)
+            .then(function () { return openSubmenu(); })
+            .then(function () {
+                var r = uiChips();
+                if (!wasOpen) { closeMenu(); }
+                return r;
+            });
     }
 
     // 解出页面自己发出的 L5adhe 请求体形状 —— 这是权威, 用来对照我们自己拼的那条。
@@ -436,7 +593,9 @@
             if (c) { var t = String(c.innerText || '').trim(); if (t) return t; }
         }
         var t2 = String(el.innerText || '').trim();
-        return t2.replace(/^(Gemini said|You said)\s*/i, '').trim();
+        // 屏幕阅读器前缀也要认本地化写法: 实测中文界面下是「Gemini 说」。
+        //   旧写法只剥英文 'Gemini said', 中文界面下前缀会混进正文。
+        return t2.replace(/^(Gemini\s*(said|说)|You\s*(said|说)|你\s*说)\s*[:：]?\s*/i, '').trim();
     }
     function domSnapshot() {
         var rs = replyEls();
@@ -445,15 +604,25 @@
         return { n: rs.length, last: replyText(last), el: last };
     }
     // 生成中判据: 停止按钮可见即认为还在生成(选择器失配时退化为纯文本稳定性判据)
+    // 生成中判据: 停止按钮可见即认为还在生成。
+    //   中文界面的 aria-label 是「停止回答/停止」而非 'Stop', 旧的纯英文判据恒假 ——
+    //   于是 turnCheck 里的 !busy 恒成立, 可能在正文还没写完时就判"完成"。
+    //   改为图标名 + 多语言 aria 一起认(停止态下发送按钮的图标由 arrow_upward 换成 stop)。
+    var STOP_ICON_RE = /^(stop|stop_circle)$/i;
+    var STOP_TEXT_RE = /停止|stop|stoppen|arrêter|停止する|정지|detener|останов/i;
     function generatingNow() {
         try {
-            var sels = ['button[aria-label*="Stop" i]', 'gem-icon-button[aria-label*="Stop" i]', '[data-test-id*="stop" i]'];
-            for (var i = 0; i < sels.length; i++) {
-                var es = document.querySelectorAll(sels[i]);
-                for (var j = 0; j < es.length; j++) {
-                    var b = es[j].getBoundingClientRect();
-                    if (b.width > 0 && b.height > 0) return true;
-                }
+            var es = document.querySelectorAll('button,gem-icon-button,[role="button"]');
+            for (var j = 0; j < es.length; j++) {
+                var e = es[j];
+                var b = e.getBoundingClientRect();
+                if (!(b.width > 0 && b.height > 0)) continue;
+                var ic = e.querySelector('mat-icon[data-mat-icon-name]');
+                var nm = ic ? (ic.getAttribute('data-mat-icon-name') || '') : '';
+                if (STOP_ICON_RE.test(nm)) return true;
+                var al = e.getAttribute('aria-label') || '';
+                if (al && STOP_TEXT_RE.test(al)) return true;
+                if (/stop/i.test(e.getAttribute('data-test-id') || '')) return true;
             }
         } catch (e) { }
         return false;
@@ -592,15 +761,11 @@
     function runUiModelProbe(prompt) {
         var log = [];
         log.push('pillBefore:' + uiPill());
-        var target = MODE['3.1 Pro'];
+        // 目标档改为「自动」: 免费账号的菜单里已经没有 3.1 Pro 那一项,
+        //   旧写法 target 恒不命中, 探针永远停在 target:NONE。
+        var target = MODE[MODE_DEFAULT];
         var base = Date.now();
-        var picker = document.querySelector('button[data-test-id="bard-mode-menu-button"]');
-        if (!picker) {
-            var bs = document.querySelectorAll('button');
-            for (var i = 0; i < bs.length; i++) {
-                if ((bs[i].getAttribute('aria-label') || '').indexOf('Open mode picker') >= 0) { picker = bs[i]; break; }
-            }
-        }
+        var picker = pillButton();
         if (!picker) { log.push('picker:NONE'); return Promise.resolve({ log: log.join(' | ') }); }
         log.push('picker:OK');
         try { picker.click(); } catch (e) { }
@@ -622,7 +787,7 @@
                 if (!tgt) { log.push('target:NONE'); return null; }
                 var clickable = tgt.querySelector('button,[role="menuitem"]') || tgt;
                 try { clickable.click(); } catch (e) { }
-                log.push('clicked=3.1 Pro');
+                log.push('clicked=' + target);
                 return sleep(1800);
             })
             .then(function () {
@@ -661,16 +826,11 @@
     //   (探针实测: 点击 3.1 Pro -> pill 变 Gemini Pro -> served=3.1 Pro)。
     // 机制: 本地 Angular 状态才是"当前选择"的真源, New chat 等动作会按本地状态回写服务端,
     //   纯 RPC 注入会被随后的一次回写覆盖。走 UI 则本地态与服务端一致, 天然免疫覆盖。
-    var MODE_ITEM_SEL = '[data-test-id^="bard-mode-option-"],gem-menu-item[data-mode-id],[data-mode-id]';
-    function pickerButton() {
-        var p = document.querySelector('button[data-test-id="bard-mode-menu-button"]');
-        if (p) return p;
-        var bs = document.querySelectorAll('button');
-        for (var i = 0; i < bs.length; i++) {
-            if ((bs[i].getAttribute('aria-label') || '').indexOf('Open mode picker') >= 0) return bs[i];
-        }
-        return null;
-    }
+    // 模式项: 只认 data-test-id / data-mode-id 两个属性。注意 data-mode-id 可能是空串
+    //   (实测: 切到付费档后选中项的 data-mode-id 就是 "") —— 故不能只靠它,
+    //   还必须用 aria-checked 判断"是不是已经选中"。
+    var MODE_ITEM_SEL = 'gem-menu-item[role="menuitemradio"],[data-test-id^="bard-mode-option-"],gem-menu-item[data-mode-id],[data-mode-id]';
+    function pickerButton() { return pillButton(); }
     // 菜单开合是 toggle, 已开时再点会关掉, 故先探测是否已展开
     function ensurePickerOpen() {
         if (document.querySelectorAll(MODE_ITEM_SEL).length) return Promise.resolve(true);
@@ -687,45 +847,58 @@
         } catch (e) { }
     }
     // 模型: 按 data-mode-id 精确点击, 属性缺失时回退解析 data-test-id 后缀
+    // 已经是当前模式就不点 —— 免费账号只有「自动」一档, 每轮都去点它既没必要,
+    //   也会因为菜单是 toggle 而把菜单开了又关。
     function clickModeItem(modeId) {
+        if (modeId && uiModeId() === modeId) return Promise.resolve('modeUI:already[' + String(modeId).slice(0, 12) + ']');
         return ensurePickerOpen().then(function (open) {
             if (!open) return 'modeUI:pickerNONE';
             var items = document.querySelectorAll(MODE_ITEM_SEL), tgt = null, seen = [];
             for (var j = 0; j < items.length; j++) {
                 var tst = items[j].getAttribute('data-test-id') || '';
                 var mid = items[j].getAttribute('data-mode-id') || (/^bard-mode-option-(.+)$/.exec(tst) || [])[1] || '';
-                seen.push((mid || '?').slice(0, 6));
+                seen.push((mid || '?').slice(0, 10));
                 if (mid === modeId) tgt = items[j];
             }
             if (!tgt) return 'modeUI:NONE[' + seen.join(',') + ']';
+            // 带 lock 图标的是付费档: 免费账号点了不会生效。如实报 LOCKED,
+            //   不能"点了没反应"却因为返回值不含 NONE 而被当成成功(老毛病)。
+            if (tgt.querySelector('mat-icon[data-mat-icon-name="lock"]')) {
+                closeMenu();
+                return 'modeUI:LOCKED(' + String(modeId).slice(0, 14) + ')';
+            }
             var clickable = tgt.querySelector('button,[role="menuitem"]') || tgt;
             try { clickable.click(); } catch (e) { }
             closeMenu();
-            return sleep(1200).then(function () { return 'modeUI:' + uiPill(); });
+            return sleep(1200).then(function () { return 'modeUI:' + uiPill() + '[' + (uiModeId() || '?') + ']'; });
         });
     }
-    // 等级: 菜单里先点 "Thinking level" 展开子菜单, 再点 Low/Medium/High
+    // 等级: 先在模式菜单里找「思考等级」入口, 展开子菜单后点 Low/Medium/High。
+    //   免费账号当前**没有**这个入口(实测菜单只有 4 个模式档位, 无思考等级项),
+    //   此时如实报 lvlUI:N/A —— 既不能假装设过, 也不能因为拿不到就中断整轮。
+    var THINKING_MENU_RE = /thinking\s*level|思考等级|思考强度|思考深度|思考レベル/i;
+    var LVL_TEXT = { Low: /^\s*(low|低)/i, Medium: /^\s*(medium|中)/i, High: /^\s*(high|高)/i };
     function clickLevelItem(levelName) {
         return ensurePickerOpen().then(function (open) {
             if (!open) return 'lvlUI:pickerNONE';
             var all = menuItems(), tl = null;
             for (var i = 0; i < all.length; i++) {
-                if (/thinking\s*level/i.test((all[i].textContent || '').trim())) { tl = all[i]; break; }
+                if (THINKING_MENU_RE.test((all[i].textContent || '').trim())) { tl = all[i]; break; }
             }
-            if (!tl) return 'lvlUI:noThinkingMenu';
+            if (!tl) { closeMenu(); return 'lvlUI:N/A(no thinking entry)'; }
             try { tl.click(); } catch (e) { }
             return sleep(700).then(function () {
                 var opts = menuItems(), tgt = null, seen = [];
-                var re = new RegExp('^\\s*' + levelName, 'i');
+                var re = LVL_TEXT[levelName] || new RegExp('^\\s*' + levelName, 'i');
                 for (var k = 0; k < opts.length; k++) {
                     var t = (opts[k].textContent || '').trim();
-                    if (!t || /thinking\s*level/i.test(t)) continue;
+                    if (!t || THINKING_MENU_RE.test(t)) continue;
                     if (re.test(t)) {
                         seen.push(t.slice(0, 20));
                         if (!tgt) tgt = opts[k];
                     }
                 }
-                if (!tgt) return 'lvlUI:NONE[' + seen.join('|') + ']';
+                if (!tgt) { closeMenu(); return 'lvlUI:NONE[' + seen.join('|') + ']'; }
                 var clickable = tgt.querySelector('button,[role="menuitem"]') || tgt;
                 try { clickable.click(); } catch (e) { }
                 closeMenu();
@@ -739,66 +912,75 @@
     //   成功判据必须是"目标 chip 最终被选中", 不能是"找到了元素" ——
     //   实测第一版就栽在这: 找到了 chip、点了、aria-checked 没变, 却因为返回值不含 NONE
     //   而没触发回退, 把"点了没反应"错当成成功。
-    var TOOL_LABEL = { Canvas: /canvas/i, 'Create image': /create\s*image/i, 'Create video': /create\s*video/i, 'Create music': /create\s*music/i };
+    // 工具身份认图标名(不随语言变)。左侧是调用方传的工具名, 右侧是实测图标名:
+    //   Canvas→canvas, 制作图片→image_create, 制作视频→movie, 制作音乐→music,
+    //   Deep Research→deep_research, 学习辅导→guided_learning, 在 Google 上搜索→search。
+    //   旧写法用英文正则(/create\s*image/i 去匹配中文「制作图片」)恒不中 —— 这就是卡点。
+    var TOOL_ICON = {
+        Canvas: 'canvas', 'Create image': 'image_create', 'Create video': 'movie',
+        'Create music': 'music', 'Deep Research': 'deep_research',
+        'Guided learning': 'guided_learning', Search: 'search'
+    };
+    // 文案兜底(多语言)。只在图标名没命中的时候用得上。
+    var TOOL_LABEL = {
+        Canvas: /canvas/i, 'Create image': /create\s*image|制作图片|画像を作成/i,
+        'Create video': /create\s*video|制作视频/i, 'Create music': /create\s*music|制作音乐/i
+    };
+    // 展开工具抽屉并确认里面有可勾选项。返回 Promise<boolean>。
+    //   为什么要有它: toolChipNodes() 只读已存在的 DOM, 抽屉没展开时恒为空,
+    //   旧代码把"没展开"当成"没有工具", 于是永远报 CLOSED。
+    function toolDrawerOpen() {
+        if (toolChipNodes().length) return Promise.resolve(true);
+        var b = toolDrawerButton();
+        if (!b) return Promise.resolve(false);
+        if (b.getAttribute('aria-expanded') !== 'true') { try { b.click(); } catch (e) { } }
+        return waitFor(function () { return toolChipNodes().length ? true : null; }, 2500)
+            .then(function (ok) { return !!ok; });
+    }
+    // 按图标名找目标工具项; 图标名没命中再退回多语言文案匹配。
+    function findToolNode(tool) {
+        var want = TOOL_ICON[tool] || '';
+        var nodes = toolChipNodes(), i;
+        if (want) for (i = 0; i < nodes.length; i++) if (chipIdOf(nodes[i]) === want) return nodes[i];
+        var re = TOOL_LABEL[tool] || new RegExp(String(tool).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        for (i = 0; i < nodes.length; i++) if (re.test((nodes[i].textContent || '').trim())) return nodes[i];
+        return null;
+    }
+    // 工具: 展开抽屉 -> 按图标名找到项 -> 点一次 -> 重开抽屉读 aria-checked 验成败。
+    //   三条硬要求(都是踩过的):
+    //     1) 成功判据必须是"目标项最终 aria-checked=true", 不能是"找到了元素";
+    //     2) 只点一次(menuitemcheckbox 是 toggle, 点两次等于开了又关);
+    //     3) 免费账号的项可能带 lock 图标(实测「制作视频」是 movie+lock),
+    //        那种情况如实报 LOCKED, 不能把"点了没反应"当成功。
+    function clickResolved(tgt, tool) {
+        if (tgt.querySelector('mat-icon[data-mat-icon-name="lock"]')) {
+            closeMenu();
+            return 'toolUI:LOCKED(' + tool + ')';
+        }
+        if (tgt.getAttribute('aria-checked') === 'true') {
+            closeMenu();
+            return 'toolUI:already(' + tool + ')';
+        }
+        try { if (tgt.focus) tgt.focus(); } catch (e) { }
+        try { tgt.click(); } catch (e) { }
+        return sleep(700).then(function () { return uiChipsExpanded(); })
+            .then(function (c) { return 'toolUI:' + tool + '->' + c; });
+    }
     function clickToolItem(tool) {
         if (!tool || tool === 'none') return Promise.resolve('toolUI:skip(none)');
-        var re = TOOL_LABEL[tool] || new RegExp(tool, 'i');
-        return uiChipsExpanded().then(function (before) {
-            var items = document.querySelectorAll('toolbox-drawer-item'), tgt = null, seen = [];
-            for (var i = 0; i < items.length; i++) {
-                var t = (items[i].textContent || '').trim();
-                seen.push(t.slice(0, 10));
-                if (re.test(t)) tgt = items[i];
-            }
-            if (!tgt) return 'toolUI:NONE[' + before + '|' + seen.join(',') + ']';
-            // 文档记录 1975 说当时点到的是"没接上事件流的占位", 故这里对多个候选元素依次尝试,
-            //   每试一个就读一次 aria-checked, 命中即停 —— 免得在错的节点上反复空点。
-            var cands = [
-                ['inner-button', tgt.querySelector('button[role=menuitemcheckbox]')],
-                ['any-button', tgt.querySelector('button')],
-                ['md-list-item', tgt.querySelector('mat-mdc-list-item,.mdc-list-item')],
-                ['item', tgt],
-                ['content', tgt.querySelector('[data-test-id=toolbox-drawer-item-content]')]
-            ].filter(function (p) { return p[1]; });
-
-            // 读目标工具项内部按钮的 aria-checked —— 这是工具是否真正选中的权威判据。
-            //   不能读 uiChips(): 点中工具项后抽屉会自动关闭, uiChips() 恒返回 'CLOSED',
-            //   旧写法据此判失败, 于是"明明选上了也报 FAILED"。
-            function targetChecked() {
-                var its = document.querySelectorAll('toolbox-drawer-item'), t = null;
-                for (var i = 0; i < its.length; i++) if (re.test((its[i].textContent || '').trim())) t = its[i];
-                if (!t) return null;
-                var btn = t.querySelector('button[role=menuitemcheckbox]') || t.querySelector('button');
-                return btn ? btn.getAttribute('aria-checked') : null;
-            }
-            // 抽屉点选后会自动关闭; 需要读数时确保它是展开的
-            function ensureOpen() {
-                if (document.querySelectorAll('toolbox-drawer-item').length) return Promise.resolve(true);
-                var db = toolDrawerButton();
-                if (!db) return Promise.resolve(false);
-                if (db.getAttribute('aria-expanded') !== 'true') { try { db.click(); } catch (e) { } }
-                return waitFor(function () { return document.querySelectorAll('toolbox-drawer-item').length ? true : null; }, 2500);
-            }
-            var tried = [];
-            function attempt(k) {
-                if (k >= cands.length) return Promise.resolve('toolUI:FAILED ' + before + '->checked=' + targetChecked() + ' tried[' + tried.join(',') + ']');
-                var name = cands[k][0], el = cands[k][1];
-                // 必须 focus + 只点一次: Angular CDK 的 menuitemcheckbox 只响应已获焦元素的点击;
-                //   且它是 toggle 语义, 合成序列里的 click 再叠加 el.click() 等于双击 -> 开了又关,
-                //   表现为"点了没反应"(旧写法双重点击, 是 Canvas 选不上的直接原因)。
-                try { if (el.focus) el.focus(); } catch (e) { }
-                try { el.click(); } catch (e) { }
-                return sleep(700).then(function () {
-                    // 点后抽屉多半已关闭, 重开再读 aria-checked 判定是否真的选中
-                    return ensureOpen().then(function () {
-                        var ck = targetChecked();
-                        tried.push(name + '=checked:' + ck);
-                        if (ck === 'true') return 'toolUI:OK ' + before + '->checked:true via=' + name;
-                        return attempt(k + 1);
-                    });
+        return toolDrawerOpen().then(function (ok) {
+            if (!ok) return 'toolUI:NO_DRAWER(' + uiChips() + ')';
+            var tgt = findToolNode(tool);
+            if (!tgt) {
+                // 一级没有就往二级找(Canvas 等藏在「更多工具」里)
+                return openSubmenu().then(function (ok2) {
+                    if (!ok2) return 'toolUI:NONE[' + chipList() + ']';
+                    var t2 = findToolNode(tool);
+                    if (!t2) return 'toolUI:NONE[' + chipList() + ']';
+                    return clickResolved(t2, tool);
                 });
             }
-            return attempt(0);
+            return clickResolved(tgt, tool);
         });
     }
 
@@ -1025,14 +1207,39 @@
     }
     // 侧栏折叠时 New chat 节点仍在 DOM 但尺寸为 0, click() 是空操作。
     // typeAndSend 对发送按钮做了可见性检查, newChat 之前漏了 —— 这里补上。
+    // 新建会话的入口。实测当前真机 DOM 里**没有** new-chat-button 这个 test-id
+    //   (旧写法两条全部落空), 真实结构是 gem-nav-list-item 里的 <a href="/app">,
+    //   其 aria-label 为「发起新对话」。故这里补上 href 与多语言 aria 两条判据。
     function newChatEl() {
         return document.querySelector('[data-test-id="new-chat-button"]')
-            || document.querySelector('[data-test-id*="new-chat" i]');
+            || document.querySelector('[data-test-id*="new-chat" i]')
+            || document.querySelector('gem-nav-list-item a[href="/app"], a[href$="/app"]')
+            || (function () {
+                var as = document.querySelectorAll('[aria-label]');
+                for (var i = 0; i < as.length; i++) {
+                    if (NEWCHAT_TEXT.test(as[i].getAttribute('aria-label') || '')) return as[i];
+                }
+                return null;
+            })();
     }
     function expandSidebar() {
         // 文档记录 79 的真机按钮清单里有 aria-label="Open sidebar" 与 "Close sidebar",
         //   这两个是本页面的实际控件, 故排在最前; 其余为兜底。
-        var cands = ['button[aria-label="Open sidebar"]',
+        // 判据从文案改为图标名。中文界面下 aria-label 是「打开边栏」, 旧写法搜
+        //   'Open sidebar' 恒失配 —— 侧栏打不开, 后面的会话项全是空壳(实测 22 个
+        //   条目全无子节点), 切会话/新会话于是全链路失败。
+        // 注意: 不能按 data-test-id="side-nav-sparkle-button" 找 —— 实测那个 test-id
+        //   同时挂在两个元素上: 真正的展开 <button> 与顶部的 logo <a href="/">
+        //   (aria-label「Gemini – 发起新对话」)。querySelector 取到哪个取决于文档顺序,
+        //   取到 logo 就会跳首页, 既没展开侧栏又把当前会话切走。
+        //   展开按钮的 mat-icon 是 side_nav_expand(收起态) / side_nav(展开态), 唯一可靠。
+        var byIcon = document.querySelector('button mat-icon[data-mat-icon-name="side_nav_expand"]');
+        if (byIcon) {
+            var hb = byIcon.closest('button') || byIcon.parentElement;
+            if (hb) { try { hb.click(); } catch (e0) { } return 'icon:side_nav_expand'; }
+        }
+        var cands = ['button[aria-label="打开边栏"]',
+            'button[aria-label="Open sidebar"]',
             'button[aria-label*="Open sidebar" i]',
             'button[data-test-id="side-nav-menu-button"]',
             'button[data-test-id="expand-side-nav"]',
@@ -1164,9 +1371,13 @@
     }
     function findSend() {
         // 文档实测: Send 不是原生 button, 而是自定义元素 gem-icon-button.send-button, 内部才包 button
-        var sels = ['gem-icon-button.send-button button', 'button.send-button',
-            'button[aria-label="Send message"]', 'button[aria-label*="Send" i]',
-            'gem-icon-button.send-button', '.send-button'];
+        // .send-button 是 CSS class, 不受语言影响, 故排最前(实测中文界面下它仍命中);
+        //   aria-label 判据补上中文「发送」, 并加一条图标判据(data-mat-icon-name=arrow_upward,
+        //   实测发送态图标就是它 —— 这个也不随语言变)。
+        var sels = ['gem-icon-button.send-button button', '.send-button',
+            'button.send-button', 'gem-icon-button.send-button',
+            'button[aria-label="Send message"]', 'button[aria-label="发送"]',
+            'button[aria-label*="Send" i]'];
         for (var i = 0; i < sels.length; i++) {
             var e = document.querySelector(sels[i]);
             if (!e) continue;
@@ -1208,12 +1419,166 @@
                 try { tg.scrollIntoView({ block: 'center' }); } catch (e) { }
                 var b = tg.getBoundingClientRect();
                 if (!b.width && !b.height) return { ok: false, diag: 'send:hidden ' + sb.hit + ' len=' + len };
-                ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) {
-                    tg.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window, clientX: b.left + 8, clientY: b.top + 8, button: 0 }));
-                });
+                // 只点一次。旧写法在合成序列里已经派发过一次 'click', 末尾又 tg.click(),
+                //   等于双击 —— 发送按钮是提交型控件, 双击 = 发出去又被立刻撤回:
+                //   表现为"send:OK 但消息没发、编辑器里文字还在、随后采不到任何记录(NO_CHANNEL)"。
+                //   实测对照: 走旧序列无效; 单独 tg.click() 则 user-query 0->1、编辑器清空。
+                //   这条与界面语言无关, 之前中文判据全灭、根本走不到发送, 所以一直没暴露。
                 try { tg.click(); } catch (e) { }
-                return { ok: true, diag: 'send:' + sb.hit + ' ed=' + ed.hit + ' len=' + len + (sb.disabled ? ' DISABLED' : '') };
+                // 只报"点了"不算数: 必须确认真的发出去了, 否则会把"点了没反应"当成功,
+                //   让调用方白等两分钟再报超时。
+                //   判据用 user-query 的数量: 只有"用户消息真正进了会话"它才会 +1, 是硬事实。
+                //   踩过的两个坑:
+                //     a) 不能用 uiTurnCount(): 它取若干选择器的最大值, 其中 .conversation-container
+                //        常驻存在, 于是发送后计数不变 —— 明明发出去了也判失败(实测)。
+                //     b) 不能复用上面那个 ed.el 读文本: 发送后 Angular 会把编辑器节点换成新的,
+                //        旧节点脱离文档、textContent 仍是旧文字, 永远等不到"清空"(实测)。
+                //   故编辑器一律用 findEditor() 现取现读。
+                var qBefore = document.querySelectorAll('user-query').length;
+                return waitFor(function () {
+                    if (document.querySelectorAll('user-query').length > qBefore) return 'sent';
+                    var cur = findEditor();
+                    if (!cur) return null;
+                    var v = ((cur.el.value != null ? cur.el.value : cur.el.textContent) || '');
+                    return v.trim() ? null : 'sent';
+                }, 8000).then(function (v) {
+                    if (!v) return { ok: false, diag: 'send:NOEFFECT(点击后 user-query 未增加且输入框未清空) ' + sb.hit + ' ed=' + ed.hit + ' len=' + len };
+                    return { ok: true, diag: 'send:' + sb.hit + ' ed=' + ed.hit + ' len=' + len + (sb.disabled ? ' DISABLED' : '') };
+                });
             });
+        });
+    }
+
+    // ── 直连发送(后台可用) ─────────────────────────────────────────────────
+    // 为什么要有它: 走 DOM 点发送按钮这条路, 在标签页 hidden 时彻底失效 ——
+    //   实测即使伪造 visibilityState/hasFocus、把 rAF 用 setTimeout 顶替、动画 finish(),
+    //   点击事件确实到达按钮(clickSeen=true), 但网络层 0 请求, 发送逻辑根本没被驱动。
+    //   这不是"按钮点不到", 是整条 UI 发送链路依赖可见标签页的事件/动画帧, 后台救不活。
+    // 所以生产环境(标签页必然在后台)必须绕开 UI, 直接复刻页面自己发的 StreamGenerate 请求。
+    //   鉴权沿用页面登录态(cookie 自动带) + at(SNlM0e, CSRF) —— 与前台无关, 纯 HTTP。
+    // 这套请求结构(81 位 inner 数组 + x-goog-ext-* 模型头)对照 Gemini-API 逆向:
+    //   缺了 x-goog-ext-525001261-jspb 模型选择头, StreamGenerate 直接 400 —— 这正是
+    //   早期"能拿 at 但发不出去"的根因。补上后实测后台 200、正文与 conv 正常产出。
+    function uuidUpper() {
+        try { return String(crypto.randomUUID()).toUpperCase(); } catch (e) { }
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+            var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+        }).toUpperCase();
+    }
+    // 模型头 x-goog-ext-525001261-jspb:
+    //   [1,null,null,null,"<modeId>",null,null,0,[4,5,6,8],null,null,<capTail>,null,null,<modelNum>,<streamFlag>,<sessionid>]
+    //   streamFlag 恒为 1；modelNum=家族(1 flash / 3 pro / 6 flash-lite)；capTail=档位(1 基础 / 4 Plus / 2 Advanced)。
+    function modelHeaderFor(modeId, capTail, modelNum, sessionid) {
+        return [1, null, null, null, modeId || 'cf41b0e0dd7d53e5', null, null, 0, [4, 5, 6, 8], null, null,
+            (capTail == null ? 1 : capTail), null, null, (modelNum == null ? 6 : modelNum), 1, sessionid];
+    }
+    // 构造 81 位 inner 请求数组(字段位置对照 Gemini-API _generate)。
+    function buildInner(prompt, lang, cid, rid, rcid, modelNum, extThink) {
+        var a = new Array(81);
+        for (var i = 0; i < 81; i++) a[i] = null;
+        a[0] = [prompt, 0, null, null, null, null, 0];
+        a[1] = [lang || 'zh-CN'];
+        a[2] = (cid || rid || rcid) ? [cid || '', rid || '', rcid || '', null, null, null, null, null, null, ''] : ['', '', '', null, null, null, null, null, null, ''];
+        a[6] = [1];
+        a[7] = 1;
+        a[10] = 1;
+        a[11] = 0;
+        a[17] = [[0]];
+        a[18] = 0;
+        a[27] = 1;
+        a[30] = [4];
+        a[41] = [1];
+        a[53] = 0;
+        a[61] = [];
+        a[68] = 1;
+        a[79] = (modelNum == null ? 6 : modelNum);
+        a[80] = extThink ? 2 : 1;
+        a[59] = uuidUpper();
+        return a;
+    }
+    // 解析 StreamGenerate 流式响应: 逐块 JSON.parse, 取正文/思考/served/conv。
+    function parseGenResponse(raw) {
+        var blocks = [], L = String(raw || '').split(NL);
+        for (var i = 0; i < L.length; i++) {
+            var t = L[i].trim(), n = Number(t);
+            if (t !== '' && Number.isInteger(n) && n >= 0) {
+                var nx = L[i + 1];
+                if (nx && nx[0] === '[') { try { blocks.push(JSON.parse(nx)); i++; } catch (e) { } }
+            }
+        }
+        var text = '', thinking = '', served = null, conv = null, rid = null, cid = null;
+        for (var b = 0; b < blocks.length; b++) {
+            var arr = blocks[b];
+            if (!Array.isArray(arr)) continue;
+            for (var f = 0; f < arr.length; f++) {
+                var rec = arr[f];
+                if (!Array.isArray(rec) || rec[0] !== 'wrb.fr') continue;
+                var p; try { p = JSON.parse(rec[2]); } catch (e) { continue; }
+                if (!Array.isArray(p)) continue;
+                if (typeof p[42] === 'string') served = p[42];
+                if (Array.isArray(p[1])) { cid = cid || p[1][0] || null; rid = rid || p[1][1] || null; }
+                if (p[26] != null) { var ta = []; leaves(p[26], ta); var tj = ta.join(''); if (tj.length >= text.length) text = tj; }
+                if (p[4] != null) { var th = []; leaves(p[4], th); var thj = th.join(NL + NL); if (thj.length >= thinking.length) thinking = thj; }
+            }
+        }
+        return { text: text, thinking: thinking, served: served, conv: cid ? (String(cid).indexOf('c_') === 0 ? cid : 'c_' + cid) : null, rid: rid, cid: cid };
+    }
+    // 直连发送: 一次 POST StreamGenerate, 返回 Promise<{ok,text,thinking,served,conv,diag}>。
+    function directGenerate(prompt, opts) {
+        opts = opts || {};
+        var at = getAt();
+        if (!at) return Promise.reject(new Error('NO_AT: 未能取得 at(CSRF)，请让页面加载完成或先手动发过一条消息'));
+        var lang = opts.lang || 'zh-CN';
+        try { var tl = (document.documentElement && document.documentElement.lang); if (tl) lang = tl; } catch (e) { }
+        var reqid = Math.floor(Math.random() * 900000) + 10000;
+        var sessionid = uuidUpper();
+        var spec = tierSpec(opts.model) || tierSpec(TIER_DEFAULT);
+        var modeId = spec.modeId, modelNum = spec.modelNum, capTail = spec.capTail;
+        var inner = buildInner(prompt, lang, opts.cid || '', opts.rid || '', opts.rcid || '', modelNum, !!opts.extendedThinking);
+        var mh = modelHeaderFor(modeId, capTail, modelNum, sessionid);
+        var params = 'hl=' + encodeURIComponent(lang) + '&_reqid=' + reqid + '&rt=c';
+        if (W.cfb2h) params += '&bl=' + encodeURIComponent(W.cfb2h);
+        if (W.FdrFJe) params += '&f.sid=' + encodeURIComponent(W.FdrFJe);
+        var url = 'https://gemini.google.com' + IDX + '/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate?' + params;
+        var body = 'at=' + encodeURIComponent(at) + '&f.req=' + encodeURIComponent(JSON.stringify([null, JSON.stringify(inner)]));
+        var headers = {
+            'content-type': 'application/x-www-form-urlencoded;charset=utf-8',
+            'origin': 'https://gemini.google.com',
+            'referer': 'https://gemini.google.com/',
+            'x-same-domain': '1',
+            'x-goog-ext-525001261-jspb': JSON.stringify(mh),
+            'x-goog-ext-73010989-jspb': '[0]',
+            'x-goog-ext-73010990-jspb': '[0,0,0]',
+            'x-goog-ext-525005358-jspb': JSON.stringify([inner[59], 1])
+        };
+        return fetch(url, { method: 'POST', headers: headers, body: body, credentials: 'include' }).then(function (r) {
+            return r.text().then(function (raw) {
+                if (r.status !== 200) {
+                    return { ok: false, diag: 'HTTP ' + r.status + ' ' + String(raw).replace(/\s+/g, ' ').slice(0, 160) };
+                }
+                var sc = parseGenResponse(raw);
+                if (!sc.text) return { ok: false, diag: 'EMPTY_TEXT rawLen=' + String(raw).length + ' head=' + String(raw).replace(/\s+/g, ' ').slice(0, 160), served: sc.served, conv: sc.conv };
+                return { ok: true, text: sc.text, thinking: sc.thinking, served: sc.served, conv: sc.conv, rid: sc.rid, cid: sc.cid, diag: 'direct:200 len=' + sc.text.length };
+            });
+        });
+    }
+
+    // 直连版 runTask: 完全不碰 DOM 发送链路。
+    //   - 模型: 只作为请求头里的档位(auto/flash-lite=cf41…；flash/pro 免费账号会被服务端兜底)。
+    //   - 等级/工具: 直连接口不含这两者的写入位(它们是会话级 UI 状态), 如实忽略并在日志里标注。
+    //   - 可见性无关: 后台标签页同样可发, 这是本路径存在的全部意义。
+    function runTaskDirect(t) {
+        if (!t || typeof t.prompt !== 'string' || !t.prompt.trim()) {
+            return Promise.resolve({ text: '', thinking: '', served: 'BAD_TASK', rpc: 'task:EMPTY_PROMPT', conv: null });
+        }
+        var _tspec = tierSpec(t.model); var log = ['mode:' + (_tspec ? _tspec.tier : 'auto'), 'direct(后台可用)'];
+        return directGenerate(t.prompt, { model: t.model, lang: t.lang }).then(function (r) {
+            log.push((r.ok ? 'direct:OK' : 'direct:FAIL') + '[' + r.diag + ']');
+            return { text: r.text || '', thinking: r.thinking || '', served: r.ok ? (r.served || (_tspec ? _tspec.tier : 'auto')) : 'DIRECT_FAILED', conv: r.conv || null, rid: r.rid || null, rpc: log.join(' | ') };
+        }, function (e) {
+            log.push('direct:ERR[' + String(e && e.message || e).slice(0, 160) + ']');
+            return { text: '', thinking: '', served: 'DIRECT_FAILED', conv: null, rpc: log.join(' | ') };
         });
     }
 
@@ -1252,8 +1617,16 @@
             // 退回只是不崩, 不代表能控住 —— 实测纯 RPC 注入会被本地状态回写覆盖,
             //   故 fallback 触发时在日志里显式标出, 避免把失败误读成成功。
             function setModel(where) {
-                return clickModeItem(MODE[t.model] || t.model).then(function (a) {
+                // 一律经 resolveModeId: 调用方传的可能是一个界面档位名(如「自动」),
+                //   也可能是已经的 mode id, 或者一个早已不存在的旧模型名。
+                var mid = resolveModeId(t.model);
+                return clickModeItem(mid).then(function (a) {
                     rpcLog.push(where + '.' + a);
+                    // LOCKED = 当前套餐没有这一档(实测免费账号除「自动」外全带 lock 图标)。
+                    //   这种情况退回 RPC 注入没有意义 —— 那只会把"没生效"伪装成看过报文。
+                    if (a.indexOf('modeUI:LOCKED') >= 0) return null;
+                    // already = 本就是当前档, 无需任何动作
+                    if (a.indexOf('modeUI:already') >= 0) return null;
                     if (a.indexOf('modeUI:NONE') < 0 && a.indexOf('pickerNONE') < 0) return null;
                     rpcLog.push(where + '.fallbackRPC');
                     return setModelAndSession(t.model, t.level, t.tool)
@@ -1264,7 +1637,10 @@
             function setTool() {
                 return clickToolItem(t.tool).then(function (c) {
                     rpcLog.push(c);
-                    if (/toolUI:FAILED|toolUI:NONE|NO_DRAWER_BTN/.test(c)) {
+                    // 只有"确实没设上"才回退 RPC: NONE(找不到项)/NO_DRAWER(抽屉没开)。
+                    //   LOCKED 是套餐限制(实测免费账号「制作视频」带 lock 图标), RPC 也改不动,
+                    //   回退只会把"没生效"伪装成"看过报文"。already 说明本来就选着。
+                    if (/toolUI:FAILED|toolUI:NONE|toolUI:NO_DRAWER|NO_DRAWER_BTN/.test(c)) {
                         rpcLog.push('tool.fallbackRPC');
                         return rpcOne('tool', 45, 44, TOOL[t.tool] == null ? null : TOOL[t.tool])
                             .then(function (r) { return 'toolRPC:http' + r.status; })
@@ -1306,7 +1682,7 @@
                     rpcLog.push('send:' + (s.ok ? 'OK' : 'FAILED') + '[' + s.diag + ']');
                 })
                 .catch(function (e) { sendOk = false; rpcLog.push('err:' + e.message); });
-            rpcLog.push('pillAtStart:' + pill0);
+            rpcLog.push('pillAtStart:' + pill0 + ' mode=' + (uiModeId() || '?'));
             rpcLog.push('hooks:' + hookReport());
 
             var t0 = 0;                          // 计时从「确实发出去了」开始, 而非建轮询时
@@ -1405,7 +1781,9 @@
             return;
         }
         if (d.__ga !== 'task' || !d.task) return;
-        runTask(d.task).then(function (r) {
+        // 直连模式(生产默认): 不碰 DOM 发送链路, 与标签页可见性无关。
+        var runner = (d.direct !== false) ? runTaskDirect : runTask;
+        runner(d.task).then(function (r) {
             window.postMessage({ __ga: 'result', id: d.task.id, thinking: r.thinking, text: r.text, served: r.served, rpc: r.rpc, conv: r.conv, sctx: r.sctx }, '*');
         });
     });

@@ -106,7 +106,8 @@ Gemini 官方 API 要 API Key、要计费；而网页版本质上也是同一批
 - body：`at=<SNlM0e>&f.req=<JSON([null, JSON(inner81)])>`
 - **必须带模型选择头 `x-goog-ext-525001261-jspb`**，缺它会直接 400。形如
   `[1,null,null,null,"<modeId>",null,null,0,[4,5,6,8],null,null,<capTail>,null,null,<modelNum>,<streamFlag>,<sessionid>]`
-- 响应解析：正文在 `payload[26]`（叶子拼接）、思考在 `payload[4]`、实际模型在 `payload[42]`、会话 id 在 `payload[1][0]`。
+- 响应解析：正文在 `payload[26]`（叶子拼接）、实际模型在 `payload[42]`、会话 id 在 `payload[1][0]`。
+- 思考在 `payload[4][0][37]`（**不是** `payload[4]`——`payload[4]` 是「候选回答体」，含 `rc_ 编号 + 正文 + 语言`；早期误把整个 `payload[4]` 当思考，导致前端把 `rc_xxx / 你好 / zh` 显示成假思考块）。免费「自动」档 `[37]` 恒为空数组，故本账号没有思考块，这是套餐限制。
 
 ### 4) 为什么判断逻辑一律不用「界面文案」
 界面上「上传和工具」「发送」「打开侧栏」这类文字会随语言变化，写死英文在中文界面就整片失效。
@@ -134,6 +135,7 @@ gemini/
   - **可用**：图片生成（`/v1/images/generations`）与 `Canvas` 工具。
   - 以上是套餐限制，不是代码问题。
 - **`level` / `tool` 在直连模式下不生效**：它们是会话级 UI 状态，直连接口不写；如实标注，不假装设过。
+- **每次回答后自动删除会话**：直连路径在拿到 `conv` 后会调用 `GzXR5e`（`["c_<id>"]`）与 `qWymEb`（`["c_<id>",[1,null,0,1]]`）把该会话删掉，账号里不留历史。删除失败不影响本次回答，只把 `del:FAIL(...)` 写进链路日志。
 - **改版敏感**：Google 前端结构变动可能需要同步更新 `page.js` 里的判据（已尽量用稳定属性，但无法保证永久）。
 - **仅供个人自用**：请遵守 Google 服务条款，不要把别人的账号/凭证拿来做公开服务。
 
@@ -142,5 +144,5 @@ gemini/
 - 改 `page.js` / `bridge.js` → **必须**在 `chrome://extensions` 重新加载扩展 **并刷新 Gemini 页面**（这一步只有人工能做）。
 - 改 `relay.js` → 重启 relay 进程即可。
 - 三者版本号必须对齐，`/doctor` 会校验：
-  当前 `page.js PB=35` · `bridge.js BUILD=25` · `relay.js EXPECT_BUILD=25 EXPECT_PB=35`。
+  当前 `page.js PB=36` · `bridge.js BUILD=25` · `relay.js EXPECT_BUILD=25 EXPECT_PB=36`。
   `ready:true` 才表示三端是同一次构建。

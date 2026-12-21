@@ -10,6 +10,8 @@
   },
   "scripts": {
     "start": "node src/main.js",
+    "menu": "node src/cli.js menu",
+    "purge": "node src/cli.js purge",
     "check": "node --check src/main.js"
   },
   "dependencies": {}

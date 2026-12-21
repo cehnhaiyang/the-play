@@ -2,7 +2,9 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8790,
-    "extraPorts": [8787],
+    "extraPorts": [
+      8787
+    ],
     "apiKey": ""
   },
   "routing": {

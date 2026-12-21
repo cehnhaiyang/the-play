@@ -29,12 +29,32 @@ OpenAI 客户端 ──► 127.0.0.1:8790 ┤
 
 ## 启动
 
-双击 **`start-gateway.bat`**。它会：
+双击 **`start-gateway.bat`**。它先检查 Node.js 与必需文件，然后给出菜单：
 
-1. 检查 Node.js 与必需文件
-2. 结束占用 8790 / 8787 的旧进程
-3. 用默认浏览器打开 https://chat.qwen.ai/
-4. 前台运行 `node src/main.js`，日志持续输出；崩溃自动重启，最多 5 次
+```
+  ------------------------------------------------------------
+    1  设置日志等级
+    2  删除所有网关创建的会话
+    3  启动网关
+  ------------------------------------------------------------
+    关闭窗口或按 Ctrl+C 退出
+
+  请选择 [1 / 2 / 3]:
+```
+
+- **1 设置日志等级** → 改 `config.json` 的 `log.level`（控制台等级），下次启动生效。
+- **2 删除所有网关创建的会话** → 列出 `data/created-conversations.json` 里网关创建的 chatglm 会话，确认后逐个从上游删掉，并同步清台账 / 会话映射。
+- **3 启动网关** → 结束占用 8790 / 8787 的旧进程，前台运行 `node src/main.js`，日志持续输出；崩溃自动重启，最多 5 次。退出或崩溃后回到菜单。
+
+菜单由 `src/cli.js` 完成（命令行也能单独用）：
+
+```bash
+node src/cli.js menu
+node src/cli.js log-level show
+node src/cli.js log-level set info
+node src/cli.js purge --list
+node src/cli.js purge
+```
 
 命令行后台启动（日志写入 `gateway.log`）：
 
@@ -314,6 +334,7 @@ web_gateway\
 ├─ logs\                        全量交互日志
 └─ src\
     ├─ main.js                  入口（首屏 / 心跳 / 优雅退出）
+    ├─ cli.js                   菜单与离线工具（日志等级 / 删会话）
     ├─ gateway.js               统一路由：按模型名分发 + /health + /admin
     ├─ config.js                配置与默认值
     ├─ logger.js                双通道日志
@@ -353,6 +374,7 @@ web_gateway\
 
 ```bash
 node --check src/main.js          # 语法
+node --check src/cli.js           # 菜单语法
 node -e "require('./src/gateway')"  # 模块能加载
 ```
 

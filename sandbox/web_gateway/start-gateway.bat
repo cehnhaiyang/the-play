@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal enabledelayedexpansion
 title Web Gateway (8790 / 8787)
 cd /d "%~dp0"
@@ -6,7 +7,6 @@ cd /d "%~dp0"
 set "PORT=8790"
 set "ALT=8787"
 set "MAX_RESTART=5"
-set "RESTARTS=0"
 
 cls
 echo.
@@ -29,7 +29,7 @@ for /f "delims=" %%v in ('node -v 2^>nul') do set "NODE_VER=%%v"
 echo   [OK] Node.js !NODE_VER!
 
 rem ---------- 2. required files ----------
-for %%f in (src\main.js src\gateway.js src\config.js config.json extension\manifest.json extension\content.js) do (
+for %%f in (src\main.js src\gateway.js src\config.js src\cli.js config.json extension\manifest.json extension\content.js) do (
   if not exist "%%f" (
     echo   [ERROR] missing file: %%f
     echo           run this file from inside the web_gateway folder.
@@ -39,8 +39,22 @@ for %%f in (src\main.js src\gateway.js src\config.js config.json extension\manif
   )
 )
 echo   [OK] all required files present
+echo.
 
-rem ---------- 3. free the ports ----------
+rem ---------- 3. menu: 1 log level / 2 purge conversations / 3 start ----------
+:menu
+node "src\cli.js" menu
+set "PICK=!errorlevel!"
+if "!PICK!"=="3" goto :start
+if "!PICK!"=="0" goto :end
+echo.
+echo   [ERROR] menu exited with code !PICK!
+pause
+goto :menu
+
+rem ---------- 4. free the ports ----------
+:start
+echo.
 for %%P in (!PORT! !ALT!) do (
   set "BUSY="
   for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:":%%P .*LISTENING"') do (
@@ -55,10 +69,6 @@ for %%P in (!PORT! !ALT!) do (
   )
 )
 
-rem ---------- 4. open the page ----------
-echo   [OK] opening https://chat.qwen.ai/
-start "" https://chat.qwen.ai/
-
 rem ---------- 5. run (log stays in this window) ----------
 echo.
 echo  ------------------------------------------------------------
@@ -66,6 +76,7 @@ echo    Live log below. Keep this window open.
 echo    Press Ctrl+C or close the window to stop the gateway.
 echo  ------------------------------------------------------------
 echo.
+set "RESTARTS=0"
 
 :run
 set /a RESTARTS+=1
@@ -81,22 +92,20 @@ set "CODE=!errorlevel!"
 echo.
 if !CODE! EQU 0 (
   echo   --- gateway stopped ^(exit code 0^) ---
-  goto :end
+  goto :menu
 )
 
 echo   [ERROR] gateway crashed ^(exit code !CODE!^)
 if !RESTARTS! GEQ !MAX_RESTART! (
   echo   [STOP] already restarted !RESTARTS! times, giving up.
-  goto :end
+  pause
+  goto :menu
 )
-echo   [INFO] restarting in 3 seconds... ^(press Ctrl+C then Y to quit^)
+echo   [INFO] restarting in 3 seconds...
 timeout /t 3 /nobreak >nul
 goto :run
 
 :end
 echo.
-echo  ============================================================
-echo    Gateway stopped.
-echo  ============================================================
-echo.
 pause
+exit /b 0

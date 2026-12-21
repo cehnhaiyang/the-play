@@ -6,7 +6,9 @@
  *   node src/main.js            前台运行，日志直接打在 .bat 窗口里
  *   node src/main.js --serve    同上（脚本 / 自检用，跳过任何交互）
  *
- * 没有菜单：启动即监听，Ctrl+C 停止。
+ * 本文件没有菜单：启动即监听，Ctrl+C 停止。
+ * 双击 start-gateway.bat 时先由 src/cli.js 给出菜单（日志等级 / 删会话 / 启动网关），
+ * 选「启动网关」才会跑到这里。
  */
 
 const { loadConfig } = require('./config');

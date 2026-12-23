@@ -213,18 +213,21 @@ const flushItems = (): void => {
  * 合并按 URL 去重，并按发现时间重排：两个来源各自的顺序都是对的，
  * 拼起来之后必须重新排一次，否则新条目会全部沉到旧条目后面。
  *
- * ## `clearedAt` 挡的是同一类竞态的另一半
+ * ## `clearSeq` 挡的是同一类竞态的另一半
  *
  * 合并的前提是"盘上那份是旧的、镜像是新的"。但用户在这段读盘期间点了"清空"
  * 时前提反过来了：盘上那份成了**用户已经删掉的东西**，合并会把它们复活。
- * 所以清空动作会盖一个时间戳，读盘回来发现它变了就不再合并。
+ * 所以清空动作会递增一个计数，读盘回来发现它变了就不再合并。
+ *
+ * 用计数而不是时间戳：清空若恰好落在读盘记下起点的那一毫秒内，时间戳前后相等，
+ * 那次读盘会照常合并、把已删的条目复活。单调计数没有这个重合窗口。
  */
-let clearedAt = 0;
+let clearSeq = 0;
 
 const readPersisted = async (): Promise<void> => {
-    const startedAt = clearedAt;
+    const startedAt = clearSeq;
     const got = await chrome.storage.session.get(STORAGE_KEYS.SNIFFED_ITEMS);
-    if (clearedAt !== startedAt) return;
+    if (clearSeq !== startedAt) return;
 
     const saved = got[STORAGE_KEYS.SNIFFED_ITEMS];
     if (!Array.isArray(saved) || saved.length === 0) return;
@@ -352,11 +355,11 @@ const clearItems = (): void => {
     sniffItems = [];
     /*
      * 清空 = "镜像即权威"：盘上那份不必再读 —— 读回来也只会被合并掉，
-     * 而用户要的正是它消失。在途的那次读盘由下面的时间戳挡下。
+     * 而用户要的正是它消失。在途的那次读盘由下面的计数挡下。
      */
     seeding = Promise.resolve();
-    // 盖时间戳：读盘在途时它会让那次读盘放弃合并，见 readPersisted
-    clearedAt = Date.now();
+    // 递增清空计数：读盘在途时它会让那次读盘放弃合并，见 readPersisted
+    clearSeq += 1;
     // 去重表记的是"这个地址已经在列表里了"，列表空了它就得跟着空
     recentUrls.clear();
     flushItems();
@@ -407,7 +410,7 @@ const clearTab = async (tabId: number): Promise<number> => {
 
     sniffItems = next;
     // 同 clearItems：读盘在途时被清掉的条目不能从盘上复活
-    clearedAt = Date.now();
+    clearSeq += 1;
     /*
      * 去重表记的是"这个地址已经在列表里了"。所以只摘**整条被删**的那些：
      * 摘掉之后 A 标签页的资源能重新被发现；而还留在列表里的地址（别的标签页
@@ -1191,8 +1194,16 @@ const dispatchBridge = async (method: string, params: unknown): Promise<unknown>
 
             if (p.area === 'cookie') {
                 if (!p.cookie) return { ok: false };
-                // 删除：Chrome 没有"按 path 删"的入口，同名不同 path 会被一起删掉
-                if (p.value === null || p.value === '') {
+                /*
+                 * 删除只认 `null`，与下面 web storage 分支同一约定。
+                 *
+                 * 曾经把 `''` 也当删除：面板的就地编辑在输入框清空后失焦即提交，
+                 * 于是"想写成空值"变成了"整条 cookie 被删"，且删掉不可撤销。
+                 *
+                 * 删除本身走 removeCookie：Chrome 没有"按 path 删"的入口，
+                 * 同名不同 path 会被一起删掉。
+                 */
+                if (p.value === null) {
                     return { ok: await pageHost.removeCookie(tabId, p.cookie.name) };
                 }
                 return { ok: await pageHost.setCookie(tabId, { ...p.cookie, value: p.value }) };

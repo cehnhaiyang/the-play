@@ -47,7 +47,7 @@ const FOCUS: AiToolSpec = {
     description: d(
         'Choose the page you work on. Every tool that touches a page (js, storage, tokens, tamper) acts on the focused page, so call this before them and again whenever you need a different page.',
         '',
-        'If a tab with exactly this URL is already open it is reloaded (a clean main world); otherwise a new background tab is opened. Neither steals focus from the user, so they can keep working elsewhere.',
+        'If a tab with exactly this URL is already open it is reloaded (a clean main world, clearing volatile JS state/hooks); otherwise a new background tab is opened. Neither steals focus from the user, so they can keep working elsewhere.',
         '',
         'Accepts an absolute URL, a relative path starting with / (resolved against the focused page), or a bare domain (https:// is added). Returns the final URL, which can differ from the requested one (redirects).',
         '',
@@ -72,11 +72,12 @@ const TAMPER: AiToolSpec = {
         '- intercept: fields in JSON responses the page receives.',
         '- request: fields in JSON request bodies the page sends.',
         '- headers: request headers.',
-        'Pass only the lists you want to change; omitted lists are left untouched.',
         '',
-        'Actions: get returns the current rules (call it before set, so you merge instead of duplicating); set merges the rules you pass.',
+        'Actions:',
+        '- get: return the current rules (each rule includes its id).',
+        '- set: replace each category list you pass (omitted lists stay untouched). Always call get first, keep existing rules and their ids, and pass the updated full list for each category you modify—passing only a new rule wipes out all other rules in that category.',
         '',
-        'Rules take effect immediately for matching traffic, but are persisted only when the user clicks "apply" in the panel. If the change has to survive, tell the user to click it.',
+        'Rules take effect immediately for matching traffic, but live in memory only until the user clicks "Apply changes" in the panel. If the change must survive, tell the user to click it.',
     ),
     parameters: {
         type: 'object',
@@ -84,14 +85,15 @@ const TAMPER: AiToolSpec = {
             action: {
                 type: 'string',
                 enum: ['get', 'set'],
-                description: 'get reads the current rules; set merges the rules you pass.',
+                description: 'get reads the current rules; set replaces each category list you pass (omitted lists stay untouched).',
             },
             intercept: {
                 type: 'array',
-                description: 'Response field rules. Omit to leave the existing ones untouched.',
+                description: 'Full replacement list for response field rules. Omit to leave existing ones untouched.',
                 items: {
                     type: 'object',
                     properties: {
+                        id: { type: 'string', description: 'Optional rule id. Preserve the id returned by get when updating an existing rule.' },
                         enabled: { type: 'boolean', description: 'Whether the rule is active.' },
                         url_pattern: { type: 'string', description: '* for every URL, or a substring of the URL.' },
                         key: {
@@ -106,10 +108,11 @@ const TAMPER: AiToolSpec = {
             },
             request: {
                 type: 'array',
-                description: 'Request body field rules. Omit to leave the existing ones untouched.',
+                description: 'Full replacement list for request body field rules. Omit to leave existing ones untouched.',
                 items: {
                     type: 'object',
                     properties: {
+                        id: { type: 'string', description: 'Optional rule id. Preserve the id returned by get when updating an existing rule.' },
                         enabled: { type: 'boolean', description: 'Whether the rule is active.' },
                         url_pattern: { type: 'string', description: '* for every URL, or a substring of the URL.' },
                         key: {
@@ -124,10 +127,11 @@ const TAMPER: AiToolSpec = {
             },
             headers: {
                 type: 'array',
-                description: 'Request header rules. Omit to leave the existing ones untouched.',
+                description: 'Full replacement list for request header rules. Omit to leave existing ones untouched.',
                 items: {
                     type: 'object',
                     properties: {
+                        id: { type: 'string', description: 'Optional rule id. Preserve the id returned by get when updating an existing rule.' },
                         enabled: { type: 'boolean', description: 'Whether the rule is active.' },
                         url_pattern: { type: 'string', description: '* for every URL, or a substring of the URL.' },
                         name: { type: 'string', description: 'Header name.' },
@@ -149,7 +153,7 @@ const STORAGE: AiToolSpec = {
         '',
         'Use for: inspecting or editing stored state (login flags, cached settings, cookies). To change what the page receives from the network, use tamper instead.',
         '',
-        'Start with get to list what exists and to learn the exact key identifiers. A cookie key carries its domain and path: pass back exactly what get returned. A bare cookie name is ambiguous and may hit the wrong cookie.',
+        'Start with get (without key) to list what exists and learn exact key identifiers. Pass key with get to read one entry without dumping the whole store. For cookies, a key carries domain and path: pass back exactly what get returned (a bare name is ambiguous). Caution: cookie delete removes all cookies sharing that name across different paths.',
     ),
     parameters: {
         type: 'object',
@@ -157,12 +161,12 @@ const STORAGE: AiToolSpec = {
             action: {
                 type: 'string',
                 enum: ['get', 'set', 'delete'],
-                description: 'get lists the store (or reads one key); set writes one key; delete removes one key.',
+                description: 'get lists the store (or reads one key when key is passed); set writes one key; delete removes one key.',
             },
             area: { type: 'string', enum: ['local', 'session', 'cookie'], description: 'Which store to act on.' },
             key: {
                 type: 'string',
-                description: 'Required for set and delete. For a cookie, the exact key that get returned.',
+                description: 'Optional for get (reads only that entry); required for set and delete. For a cookie, the exact key that get returned.',
             },
             value: {
                 type: 'string',
@@ -181,7 +185,7 @@ const TOKENS: AiToolSpec = {
         '',
         '- find: scan localStorage, sessionStorage and cookies for JWTs. Reports where each one lives; reuse those area / key values to write back.',
         '- decode: parse a token into header and payload. Needs token.',
-        '- rewrite: merge changes into the payload. Needs token and changes. To write the result back, also pass area and key.',
+        '- rewrite: merge changes into the payload and immediately write the new token back to area / key. Requires token, changes, and key (area defaults to "local" if omitted).',
         '',
         'A rewritten token has an invalid signature. That is inherent to this kind of debugging: it is useful for testing client-side behaviour driven by claims (role, plan, exp, ...), not for getting a server to accept the token.',
     ),
@@ -191,7 +195,7 @@ const TOKENS: AiToolSpec = {
             action: {
                 type: 'string',
                 enum: ['find', 'decode', 'rewrite'],
-                description: 'find scans every store; decode parses one token; rewrite merges changes into the payload.',
+                description: 'find scans every store; decode parses one token; rewrite merges changes into the payload and writes back.',
             },
             token: { type: 'string', description: 'The JWT. Required for decode and rewrite.' },
             changes: {
@@ -199,8 +203,8 @@ const TOKENS: AiToolSpec = {
                 description: 'rewrite: fields to merge into the JWT payload.',
                 additionalProperties: true,
             },
-            area: { type: 'string', enum: ['local', 'session', 'cookie'], description: 'rewrite: where to write the new token back.' },
-            key: { type: 'string', description: 'rewrite: the storage key or cookie key that find returned.' },
+            area: { type: 'string', enum: ['local', 'session', 'cookie'], description: 'rewrite: store to write the new token back to (defaults to local if omitted).' },
+            key: { type: 'string', description: 'rewrite (required): the storage key or cookie key that find returned.' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -213,8 +217,8 @@ const SANDBOX: AiToolSpec = {
         'Local sandbox: files plus script execution. It is your only disk access; everything outside the sandbox root is invisible and unwritable.',
         '',
         'Actions:',
-        '- list: names and sizes in a directory.',
-        '- read: return the whole file. Never truncated.',
+        '- list: names and sizes in a directory. Use path "." for the sandbox root.',
+        '- read: return the whole file. Never truncated — run list first to check file size before reading large or minified bundles.',
         '- write: create a file, or replace one completely, with content.',
         '- edit: replace one snippet (old -> new) in an existing file.',
         '- lines: replace a line range (start..end) with content.',
@@ -239,7 +243,7 @@ const SANDBOX: AiToolSpec = {
             },
             path: {
                 type: 'string',
-                description: 'POSIX-style path relative to the sandbox root, e.g. out/notes.md. Required for every action except checkjs.',
+                description: 'POSIX-style path relative to the sandbox root, e.g. "." (root) or out/notes.md. Required for every action except checkjs.',
             },
             content: {
                 type: 'string',

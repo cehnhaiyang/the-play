@@ -40,7 +40,7 @@ import {
 } from './prompt';
 import {
     PROTOCOL_ERROR_LABEL,
-    batchObservation,
+    batchHeader,
     buildTranscript,
     insertAfterId,
     protocolErrorObservation,
@@ -925,10 +925,19 @@ export class AgentEngine {
                         ...(stepUsage ? { usage: stepUsage } : {}),
                         at: Date.now(),
                     });
-                    transcript.push({ role: 'assistant', content: intent });
-                    transcript.push({ role: 'user', content: TRUNCATED_OBSERVATION });
-                    // 一条能执行的调用都没有：没有 tool 消息要回，直接进下一轮
-                    if (runnable.length === 0) continue;
+                    /*
+                     * 一条能执行的调用都没有：残句与截断说明直接回灌，进下一轮。
+                     *
+                     * 有能执行的调用时**不能**在这里 push —— 那会让 intent 发两遍，
+                     * 且把截断说明插在 assistant.tool_calls 与它的 tool 消息之间，
+                     * 模型先读到"你被截断了"再看到自己的调用，因果倒置。那种情况
+                     * 等这批 tool 消息落完再补一条 user 说明（见下面 truncated 的补推）。
+                     */
+                    if (runnable.length === 0) {
+                        transcript.push({ role: 'assistant', content: intent });
+                        transcript.push({ role: 'user', content: TRUNCATED_OBSERVATION });
+                        continue;
+                    }
                 }
 
                 /**
@@ -1009,6 +1018,7 @@ export class AgentEngine {
                     if (parsed.ok === false) {
                         return {
                             callId: one.id,
+                            raw: one.raw,
                             tool: one.tool,
                             label: one.tool,
                             result: JSON.stringify({ __agentError: parsed.error }),
@@ -1066,7 +1076,16 @@ export class AgentEngine {
                      * 构造，`{error}` 就是失败。
                      */
                     const failed = tool === 'js' ? isJsErrorResult(result) : isErrorResult(result);
-                    return { callId: one.id, tool, label, result, ok: !failed, bad: false, args: parsed.args };
+                    return {
+                        callId: one.id,
+                        raw: one.raw,
+                        tool,
+                        label,
+                        result,
+                        ok: !failed,
+                        bad: false,
+                        args: parsed.args,
+                    };
                 }));
 
                 // 用户在一批跑到一半时点停止：后面的调用已经发出去了，收不回来，
@@ -1125,7 +1144,7 @@ export class AgentEngine {
                         label: item.bad ? PROTOCOL_ERROR_LABEL : item.label,
                         // 协议身份：下一轮重建历史时要靠它拼回 assistant.tool_calls
                         callId: item.callId,
-                        callArgs: calls[index].raw,
+                        callArgs: item.raw,
                         // js 跑的源码存下来供界面展开查看；其它工具没有源码。
                         script: item.tool === 'js' ? asString(item.args.code) : undefined,
                         ok: item.ok,
@@ -1143,31 +1162,37 @@ export class AgentEngine {
                 /*
                  * 回灌观察。**每条调用一条 tool 消息**（不是把一批塞进一条 user
                  * 消息）：服务商按 tool_call_id 逐条配对，塞成一条会让后面几条
-                 * 调用找不到结果。批次语义因此改由 tool 消息的内容表达 ——
-                 * 见 batchObservation 的 head。
+                 * 调用找不到结果。批次语义因此改由 tool 消息的内容表达。
+                 *
+                 * 每条消息 = 批次头 + 自己那一份结果。头里**没有**结果正文 ——
+                 * 带上就会变成每条消息都背着全部 N 份结果（见 batchHeader）。
                  *
                  * 参数坏掉的那些也**必须**回一条 tool 消息：它们的 id 已经在
                  * assistant.tool_calls 里发出去了，少一条配对，整条请求会被服务商
                  * 拒掉（"tool 消息与调用对不上"）。
                  */
-                const batchHead = batchObservation(batch);
                 const perCall = batch.length > 1;
+                const batchHead = perCall ? batchHeader(batch) : '';
                 for (const item of batch) {
+                    const body = toolObservation(item.label, item.result, item.ok);
                     transcript.push({
                         role: 'tool',
                         tool_call_id: item.callId,
-                        /*
-                         * 单条调用时用 toolObservation 的原话；一批时每条都带上
-                         * 批次头 —— 模型需要知道"这些结果来自同一步"，那正是它
-                         * 规划下一步并行的依据。只有第一条带完整的 head 会更省
-                         * token，但模型按 tool_call_id 逐条读，后几条就没有上下文了。
-                         */
                         content: item.bad
                             ? protocolErrorObservation(item.result)
-                            : (perCall
-                                ? `${batchHead}\n\n${toolObservation(item.label, item.result, item.ok)}`
-                                : batchHead),
+                            : (perCall ? `${batchHead}\n\n${body}` : body),
                     });
+                }
+
+                /*
+                 * 截断说明补在这一批 tool 消息**之后**。
+                 *
+                 * 服务商要求 tool 消息紧跟它那条 assistant.tool_calls，中间夹一条
+                 * user 就会把配对打断；而放在最后，模型读到的顺序才与事实一致：
+                 * 我先发了这几个调用，它们的参数完整、结果如下，但这轮回复被砍过。
+                 */
+                if (truncated) {
+                    transcript.push({ role: 'user', content: TRUNCATED_OBSERVATION });
                 }
 
                 if (protocolErrors >= MAX_PROTOCOL_ERRORS) {

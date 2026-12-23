@@ -307,8 +307,8 @@ export const dispatchTool = async (
                 return JSON.stringify({ error: unknownActionError(action, ['get', 'set']) });
             }
 
-            // 部分更新：只合并传了的类别，其余原样保留 —— 否则模型只想加一条请求头
-            // 规则，却会把用户的拦截规则全清空。
+            // 按类别部分更新：未传的类别原样保留，传了的类别数组整组替换
+            // （必须与 toolspec.ts 的描述严格一致，避免模型误以为数组内会按条合并）。
             const nextIntercept = args.intercept === undefined
                 ? current.interceptRules
                 : normalizeFieldRules(args.intercept, 'intercept');
@@ -349,7 +349,7 @@ export const dispatchTool = async (
                 applied
                     ? 'Active on the current page.'
                     : 'The rules were recorded, but this page could not be instrumented '
-                        + '(no page focused, or the page forbids injection), so they will not take effect here.',
+                    + '(no page focused, or the page forbids injection), so they will not take effect here.',
             ];
             if (dropped.length > 0) {
                 parts.push(`The engine skips ${dropped.length} rule(s) (see dropped); they will never take effect.`);
@@ -365,7 +365,7 @@ export const dispatchTool = async (
                 },
                 // 只在真有时才带这个字段：空数组会让模型误以为"有被跳过的"
                 ...(dropped.length > 0 ? { dropped } : {}),
-                note: parts.join(''),
+                note: parts.join(' '),
             });
         }
 
@@ -388,6 +388,21 @@ export const dispatchTool = async (
                 if (action === 'get') {
                     const cookies = await ctx.host.getCookies(tab.id);
                     const keys = buildCookieKeys(cookies);
+                    const filterKey = asString(args.key);
+                    if (filterKey) {
+                        const target = findCookieByKey(cookies, filterKey);
+                        if (!target) return JSON.stringify({ error: cookieKeyError(filterKey) });
+                        const idx = cookies.indexOf(target);
+                        return JSON.stringify({
+                            cookie: {
+                                key: keys[idx],
+                                name: target.name, value: target.value, domain: target.domain, path: target.path,
+                                httpOnly: target.httpOnly, secure: target.secure,
+                                sameSite: target.sameSite, expirationDate: target.expirationDate,
+                            },
+                            note: 'Real value, bypassing tamper rules. Use key for set / delete.',
+                        });
+                    }
                     return JSON.stringify({
                         count: cookies.length,
                         // key 与 tokens find 用同一套唯一键：同名 cookie 在不同域下
@@ -399,7 +414,7 @@ export const dispatchTool = async (
                             sameSite: c.sameSite, expirationDate: c.expirationDate,
                         })),
                         note: 'These are the real values. Page JS may see values rewritten by tamper rules. '
-                            + 'Use key for set / delete to pick exactly one cookie.',
+                            + 'Use key for set / delete to pick exactly one cookie (delete removes all cookies sharing that name across paths).',
                     });
                 }
 
@@ -459,9 +474,21 @@ export const dispatchTool = async (
                 // 展开成对象再返回，而不是把 JSON 字符串塞进 data：塞字符串的话模型
                 // 得对着 "{\"k\":\"v\"}" 再解一次，多一层转义既费 token 又容易误判成
                 // "没有数据"。
+                const data = safeParseObject(raw);
+                const filterKey = asString(args.key);
+                if (filterKey) {
+                    const exists = Object.prototype.hasOwnProperty.call(data, filterKey);
+                    return JSON.stringify({
+                        area,
+                        key: filterKey,
+                        exists,
+                        ...(exists ? { value: data[filterKey] } : {}),
+                        note: 'Real value, read past the tamper rules.',
+                    });
+                }
                 return JSON.stringify({
                     area,
-                    data: safeParseObject(raw),
+                    data,
                     note: 'These are the real values, read past the tamper rules. '
                         + 'Page JS may see values rewritten by those rules.',
                 });
@@ -645,7 +672,7 @@ export const dispatchTool = async (
              */
             if (action !== 'checkjs' && !relPath) {
                 return JSON.stringify({
-                    error: 'Missing path: a path relative to the sandbox root, e.g. out/notes.md.',
+                    error: 'Missing path: a path relative to the sandbox root, e.g. "." (root) or out/notes.md.',
                 });
             }
             if (action === 'checkjs' && content === undefined) {

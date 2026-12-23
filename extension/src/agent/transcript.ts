@@ -128,22 +128,23 @@ export const toolObservation = (label: string, result: string, ok: boolean): str
 };
 
 /**
- * 一整批工具调用的回灌文案。**只由这一个函数产出**。
+ * 批次头：只说"这一步发了几条、几条失败"，**不含任何结果正文**。
  *
- * 一次回复可以带多个调用，所以观察也必须按**批**回灌。逐条各发一条消息
- * 在时序上等价，但模型看到的是"我发了一次、回来三条"，读不出哪些结果是同一步
- * 拿到的；而"哪几项可以并行"正是它规划下一步的依据。批次头把这件事说清楚。
+ * 一次回复可以带多个调用，观察因此按批回灌：逐条各发一条消息在时序上等价，
+ * 但模型看到的是"我发了一次、回来三条"，读不出哪些结果是同一步拿到的 ——
+ * 而"哪几项可以并行"正是它规划下一步的依据。
  *
- * 单个调用时退化成原来的单条文案：多一层批次头是纯 token 开销，
- * 且会让模型以为自己在批量做事。
+ * 头与正文必须**分开产出**：结果正文只由 `toolObservation` 逐条给，一条 tool
+ * 消息只带自己那一份。曾经把整批拼成一条文案、再让每条消息都引用它，于是
+ * N 条调用各自带上全部 N 份结果（N=5 时这一步的 token 直接放大 30 倍）。
+ *
+ * 单个调用时不该出现批次头：多一层是纯 token 开销，还会让模型以为自己在批量做事。
+ * 那个判断留给调用方（它才知道这批有几条）。
  */
-export const batchObservation = (items: { label: string; result: string; ok: boolean }[]): string => {
-    if (items.length === 1) return toolObservation(items[0].label, items[0].result, items[0].ok);
-
+export const batchHeader = (items: { ok: boolean }[]): string => {
     const failed = items.filter((i) => !i.ok).length;
-    const head = `[this step issued ${items.length} call(s); results below; `
+    return `[this step issued ${items.length} call(s); results below; `
         + (failed ? `${failed} of them failed.` : 'all of them succeeded.');
-    return `${head}\n\n${items.map((i) => toolObservation(i.label, i.result, i.ok)).join('\n\n')}`;
 };
 
 /**

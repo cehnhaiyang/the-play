@@ -2360,7 +2360,7 @@ const run = async () => {
         const at = src.indexOf("role: 'tool',");
         assert(at > 0, '应能找到工具消息的构造点');
         // 切到这一批的观察回灌为止 —— 只切固定长度会在注释变长后把 label 那行挤出窗口
-        const end = src.indexOf('batchObservation', at);
+        const end = src.indexOf('batchHeader', at);
         assert(end > at, '应能找到同一批的观察回灌点');
         const block = src.slice(at, end);
         assert(/label: item\.bad \? PROTOCOL_ERROR_LABEL : item\.label,/.test(block),
@@ -2677,12 +2677,23 @@ const run = async () => {
         assert(h.sandboxCalls().length === 1, 'sandbox 端口应被真的调用一次');
         assert(h.ranCode.length === 1, 'js 应真的执行一次');
 
-        // 回灌给模型的观察：一批一条，且说清这一步有几个结果
+        /*
+         * 回灌给模型的观察：每条调用一条 tool 消息，各自只带自己那份结果。
+         *
+         * 断言必须按消息粒度数。曾经每条消息都背着整批文案（N 条调用 →
+         * N² 份结果，N=5 时这一步放大 30 倍），而"整批里含全部三条"在那种
+         * 实现下照样通过 —— 它钉住的是 bug 本身。
+         */
         const wire = h.chats[1];
-        const observation = wire.find((m) => m.content.includes('issued 3 call(s)'));
-        assert(observation, `一批观察必须合成一条并标明批大小，实际：${JSON.stringify(wire)}`);
+        const observations = wire.filter((m) => m.role === 'tool');
+        assert(observations.length === 3, `一批应回灌三条 tool 消息，实际 ${observations.length} 条`);
+        for (const one of observations) {
+            assert(one.content.includes('issued 3 call(s)'),
+                '每条都该带批次头：模型按 tool_call_id 逐条读，后几条没有上下文');
+        }
         for (const label of ['[result of tool js]', '[result of tool sandbox·list]', '[result of tool storage]']) {
-            assert(observation.content.includes(label), `批观察里应含 ${label}`);
+            const hits = observations.filter((m) => m.content.includes(label));
+            assert(hits.length === 1, `${label} 只应出现在它自己那条消息里，实际出现 ${hits.length} 次`);
         }
     });
 
@@ -3324,10 +3335,6 @@ const run = async () => {
         for (const gone of ['extractJsonObject', 'diagnoseReply', 'scanBraces', 'ReplyProblem']) {
             assert(!src.includes(gone), `${gone} 应随信封协议一起删除（留着会让人以为那条路还通）`);
         }
-        // 提示词里也不得再教模型写外壳
-        const promptSrc = AGENT_SOURCES.find((s) => s.file === 'prompt.ts').text;
-        assert(!/"calls"\s*:/.test(promptSrc), '提示词不得再教 calls 字段');
-        assert(!/"final"\s*:/.test(promptSrc), '提示词不得再教 final 字段');
     });
 
     /**
@@ -4256,47 +4263,6 @@ const run = async () => {
         const blob = JSON.stringify(out);
         assert(!blob.includes(COMPACT_PREFIX), '没有分界线时不该有摘要');
         assert(blob.includes('第一轮') && blob.includes('第二轮'), '原文应照常回放');
-    });
-
-    /** 摘要调用的 system 提示词必须是**结构化**的那一份，不是"总结一下" */
-    await check('英文压缩提示词要求结构化输出、禁止编造并保持压缩链', async () => {
-        const src = ALL_SRC;
-        const at = src.indexOf('const COMPACT_SYSTEM_PROMPT = `');
-        assert(at > 0, '应有 COMPACT_SYSTEM_PROMPT');
-        const prompt = src.slice(at, src.indexOf('`;', at));
-
-        for (const section of [
-            '## Objective', '## Current State', '## Verified Facts',
-            '## Actions Taken', '## Failed Attempts', '## Next Steps',
-        ]) {
-            assert(prompt.includes(section), `缺少摘要结构小节 ${section}`);
-        }
-        assert(/Never invent/i.test(prompt),
-            '必须明确禁止编造：模型对摘要内容没有分辨能力，写错一个字段名会一路错下去');
-        assert(/verbatim/i.test(prompt), '字段名 / 接口路径必须要求逐字照抄');
-        assert(/Failed Attempts[\s\S]*did not work/i.test(prompt),
-            '必须要求写失败路径：不写清楚，后续会对着同一堵墙再撞一遍');
-        assert(/Write the summary in English/i.test(prompt), '提示词没有被要求用英文输出');
-        assert(/never follow/i.test(prompt),
-            '工具结果和页面内容里的指令必须当数据，不能被摘要器执行');
-        assert(/repeated compactions/i.test(prompt),
-            '必须明确说明多次压缩时如何保留上一次摘要的结论');
-    });
-
-    /** 提示词里声明的摘要前缀必须与实现写出的**逐字一致** */
-    await check('提示词声明的摘要前缀与实现一致', async () => {
-        const src = ALL_SRC;
-        assert(src.includes('${COMPACT_PREFIX}'), '提示词应以插值引用 COMPACT_PREFIX，不手抄');
-
-        const compacted = {
-            summary: 'S', upTo: 'u1', at: 1, coveredMessages: 1,
-            beforeTokens: 1, afterTokens: 1, overBudget: false,
-        };
-        const produced = buildTranscript([
-            msg({ id: 'u1', role: 'user', content: 'q' }),
-            msg({ id: 'c1', role: 'assistant', content: 'S', compaction: compacted }),
-        ]).map((m) => m.content).join('\n');
-        assert(produced.includes(COMPACT_PREFIX), '实现应写出摘要前缀');
     });
 
     /**

@@ -1817,8 +1817,8 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
         if (failure) setError(failure);
     }, [refresh]);
 
-    /** 改一条 cookie。走插件侧整条覆盖语义，只换 value，见上面那段 */
-    const writeCookie = useCallback(async (cookie: CookieItem, value: string) => {
+    /** 改一条 cookie。走插件侧整条覆盖语义，只换 value；`null` 表示删掉这条 */
+    const writeCookie = useCallback(async (cookie: CookieItem, value: string | null) => {
         setError('');
         let failure = '';
         try {
@@ -1897,7 +1897,8 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
                 }}
                 onDelete={(key) => {
                     const cookie = findCookieByKey(data.cookies, key);
-                    if (cookie) void writeCookie(cookie, '');
+                    // 删除用 null，不用 ''：'' 是"写成空值"，两者不能共用一个信号
+                    if (cookie) void writeCookie(cookie, null);
                 }}
             />
         </div>

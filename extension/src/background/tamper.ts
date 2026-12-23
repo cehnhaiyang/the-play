@@ -194,7 +194,7 @@ const installInterceptor = (config: TamperRules): void => {
         };
     };
 
-    interface FieldRule { key: string; rawPath: string; rawValue: string; value: unknown; match: ((urls: string[]) => boolean) | null }
+    interface FieldRule { key: string; rawPath: string; value: unknown; match: ((urls: string[]) => boolean) | null }
     interface HeadRule { name: string; lower: string; value: string; match: ((urls: string[]) => boolean) | null }
 
     /** 规则预编译：过滤 enabled、拆好目标键、编好 URL 匹配器 */
@@ -214,7 +214,6 @@ const installInterceptor = (config: TamperRules): void => {
                 out.push({
                     key,
                     rawPath: path,
-                    rawValue: r.newValue == null ? '' : String(r.newValue),
                     value: parseValue(r.newValue),
                     match: compileMatcher(r.urlPattern),
                 });
@@ -276,6 +275,20 @@ const installInterceptor = (config: TamperRules): void => {
                     if (rule.match && !rule.match(urls)) continue;
 
                     const cur = record[key];
+                    /*
+                     * `undefined` 是 delete 规则的信号，不是一个值。
+                     *
+                     * 把它赋成属性值，键依然在对象上：`'k' in obj` 为 true、
+                     * `Object.keys(obj)` 仍列出它。请求体经 JSON.stringify 时碰巧
+                     * 看不出差别，响应体不序列化 —— 两条路径行为必须一致，
+                     * 否则用 `in` 判断的前端会静默拿到"字段还在"。
+                     */
+                    if (rule.value === undefined) {
+                        if (cur === undefined) continue;
+                        delete record[key];
+                        console.log('%c[Tamper] 🗑️ ' + key + ' 已删除', 'color: cyan; background: #000;');
+                        continue;
+                    }
                     if (cur === rule.value) continue;
                     if (cur === null || typeof cur !== 'object') {
                         console.log('%c[Tamper] ✏️ ' + key + ' -> ' + rule.value, 'color: cyan; background: #000;');
@@ -580,7 +593,15 @@ const installInterceptor = (config: TamperRules): void => {
                         if (rule.key !== k && rule.rawPath !== k) continue;
                         if (rule.match && !rule.match(urls)) continue;
                         console.log('%c[Tamper] 📖 存储读取已改写: ' + areaName + '.' + k, 'color: #f80');
-                        return rule.rawValue;
+                        /*
+                         * 返回**已解析**的 value，不是协议原串。
+                         *
+                         * 原串里字符串值带 `=` 转义前缀、delete 规则是字面量
+                         * "undefined"。原样返回会让页面 getItem 读到 "=42"，而
+                         * delete 规则返回的是字符串 "undefined" 而不是 null。
+                         * `parseValue` 是这套映射唯一的解析点，读取侧必须复用它。
+                         */
+                        return rule.value === undefined ? null : String(rule.value);
                     }
                 } catch { /* 规则出错就返回真实值 */ }
                 return originalGetItem.call(this, key);

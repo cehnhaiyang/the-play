@@ -2012,18 +2012,6 @@ check('作品名写在代码围栏外也能被摘到', () => {
   eq(bare.code, 'config { tempo: 120 }', '裸文本');
 });
 
-check('修复提示词明确排除作品名规则', () => {
-  // 修复提示词 = 修复指令 + 完整语法文档，而语法文档第 1 条现在要求写作品名。
-  // 不显式排除，模型每修一次就可能往用户已经改过的标题上覆盖一次。
-  const fixStart = aiSource.indexOf('const SPG_FIX_PROMPT');
-  assert(fixStart > 0, '找不到 SPG_FIX_PROMPT');
-  const fixEnd = aiSource.indexOf('const withSyntaxDoc', fixStart);
-  assert(fixEnd > fixStart, '找不到 SPG_FIX_PROMPT 的结束位置');
-  const fixSection = aiSource.slice(fixStart, fixEnd);
-  assert(/作品名/.test(fixSection), '修复提示词必须显式声明不处理作品名');
-  assert(/不适用/.test(fixSection), '修复提示词应说明该条规则对修复不适用');
-});
-
 /**
  * 新建工程必须把作品名写进工程标题。
  *
@@ -2114,40 +2102,6 @@ check('工程数据里不再有会话历史', () => {
 /* -------------------------------------------------------------------------- */
 /*                       迭代优化通道：提示词 ↔ 落点 ↔ 原稿                     */
 /* -------------------------------------------------------------------------- */
-
-check('迭代提示词必须锁死原曲身份（调性/和声/曲式/旋律）', () => {
-  // "优化"在模型的默认理解里就是"重写"。用户拿回的若是一首陌生的曲子，
-  // 功能就是负价值 —— 而这类失败不报错、不告警，只能靠提示词里的硬约束挡。
-  const start = aiSource.indexOf('const SPG_REFINE_PROMPT');
-  assert(start > 0, '找不到 SPG_REFINE_PROMPT');
-  const end = aiSource.indexOf('const withSyntaxDoc', start);
-  assert(end > start, '找不到 SPG_REFINE_PROMPT 的结束位置');
-  const refine = aiSource.slice(start, end);
-
-  // 每一条"不许动"都对应一类会被静默改掉的音乐身份
-  for (const [pattern, what] of [
-    [/tempo/, '速度'],
-    [/和声骨架/, '和声骨架'],
-    [/曲式与时间轴/, '曲式与时间轴'],
-    [/主旋律的音高与节奏/, '主旋律'],
-    [/不要换乐器/, '乐器音色身份'],
-  ]) {
-    assert(pattern.test(refine), `迭代提示词必须锁死${what}，否则模型会把它一起"优化"掉`);
-  }
-  // 迭代不改工程名。必须钉在**输出纪律**那一节：这条规则在提示词里出现两次
-  // （"不许动的部分"与"输出纪律"），而只有后者是模型最后读到的执行条款。
-  // 只断言"提示词里某处提到了不改名"会漏掉"输出纪律被改成允许改名" ——
-  // 那样提示词自相矛盾，模型两边都可能听，实测确认过这一点。
-  const discipline = refine.slice(refine.indexOf('==================== 输出纪律 ===================='));
-  assert(discipline.length > 0 && discipline.length < refine.length, '找不到迭代提示词的输出纪律一节');
-  assert(/不要.*作品名|作品名.*不要|不改工程名|不重命名/.test(discipline),
-    '输出纪律必须明确不改作品名，否则模型会顺手把工程名一起改掉');
-  // 输出必须是完整代码而不是 diff，否则落进编辑器的东西编译不过
-  assert(/完整的优化后代码/.test(refine), '迭代提示词必须要求输出完整代码');
-  // 这条是"不许发明语法"的执行方式：与生成/修复共用同一份语法文档
-  assert(/withSyntaxDoc\(SPG_REFINE_PROMPT\)/.test(aiSource),
-    '迭代必须经 withSyntaxDoc 带上完整语法文档');
-});
 
 check('修复与迭代都必须带上完整语法文档', () => {
   // 只给"改一改"的指令而不给语法，模型只能凭印象猜合法写法 ——

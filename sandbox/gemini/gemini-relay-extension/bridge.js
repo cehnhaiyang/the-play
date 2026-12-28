@@ -21,10 +21,11 @@
     // 构建号: 每次改动本文件或 page.js 都必须手动 +1。
     // 用途: 它随轮询上报, relay 在 /doctor 里回显, 于是"扩展是否已重载"成为可查事实 ——
     //   此前多次在用户重载前就发测试, 跑的是旧码却把结果当成新码的结论, 结论因此作废。
-    var BUILD = 25;
+    var BUILD = 27;
     var polling = false;
     var pendingResult = null;   // {id, thinking, text, served} 等待回传
     var videoWaiters = {};      // id -> resolve, 等待 page.js 回捞视频结果
+    var exportWaiters = {};     // id -> resolve, 等待 page.js 导出会话结果
     var pageBuild = null;       // page.js 上报的版本号, 用于确认它是否也重载了
 
     // 所有外发消息带 from 标记: 同窗口 postMessage 的 ev.source === window,
@@ -105,6 +106,20 @@
             }, ms || 8000);
             videoWaiters[id] = function (r) { clearTimeout(timer); resolve(r); };
             post({ __ga: 'videos', id: id, convId: convId || '' });
+        });
+    }
+
+    // 导出当前会话: 让 page.js 把整条会话读成 md + jpg 图片(base64), 交给 relay 落盘。
+    //   为什么由 relay 写盘: md 与图片要同目录, 而页面里连续触发多个 <a download> 会被浏览器挡掉。
+    //   为什么要 120s: 每张图都要重编码(canvas → jpeg), 图多或图大时会慢; 超时即如实报失败, 不静默挂住。
+    function readExport(ms, conv) {
+        return new Promise(function (resolve) {
+            var id = 'e' + Date.now() + Math.floor(Math.random() * 1000);
+            var timer = setTimeout(function () {
+                if (exportWaiters[id]) { delete exportWaiters[id]; resolve({ ok: false, err: '页面未在时限内响应导出请求' }); }
+            }, ms || 120000);
+            exportWaiters[id] = function (r) { clearTimeout(timer); resolve(r); };
+            post({ __ga: 'export', id: id, conv: conv || '' });
         });
     }
 
@@ -209,6 +224,16 @@
                                 pendingResult = { id: task.id, text: JSON.stringify(r), videos: true };
                                 flushResult().catch(function () { });
                             });
+                        } else if (task.export) {
+                            // 导出当前会话: 纯读 DOM, 不触发生成, 不碰会话历史
+                            console.log(LOG, '导出会话', task.id, task.conv || '(当前会话)');
+                            readExport(task.timeoutMs || 120000, task.conv).then(function (r) {
+                                pendingResult = { id: task.id, text: JSON.stringify(r), export: true };
+                                flushResult().catch(function () { });
+                            }, function (e) {
+                                pendingResult = { id: task.id, text: JSON.stringify({ ok: false, err: 'EXPORT_DISPATCH_ERR: ' + e.message }), export: true };
+                                flushResult().catch(function () { });
+                            });
                         } else if (task.probe) {
                             console.log(LOG, '派发探针', task.id);
                             post({ __ga: 'probe', id: task.id, prompt: task.prompt || '' });
@@ -255,6 +280,14 @@
             }
             return;
         }
+        if (d.__ga === 'export' && d.id) {
+            var ew = exportWaiters[d.id];
+            if (ew) {
+                delete exportWaiters[d.id];
+                ew(d.report || { ok: false, err: 'page.js 回执缺少 report' });
+            }
+            return;
+        }
         if (d.__ga === 'result' && d.id) {
             pendingResult = { id: d.id, thinking: d.thinking, text: d.text, served: d.served, rpc: d.rpc, conv: d.conv, sctx: d.sctx };
             flushResult().then(function () {
@@ -264,6 +297,23 @@
             });
         }
     });
+
+    // 弹窗(扩展图标)里的「导出当前会话」走到这里: popup -> background -> 本文件 -> page.js。
+    //   为什么要绕这一圈: 弹窗是扩展页面, 碰不到 gemini 的 DOM; 会话内容只在主世界读得到。
+    //   复用与 /export 同一条 readExport 通道 —— 两条入口同一份实现, 不会各自漂移。
+    //   时限 120s: 每张图都要 canvas 重编码, 图多图大时慢; 到点如实报失败, 不静默挂住。
+    try {
+        chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+            if (!msg || msg.type !== 'export-chat') return;
+            console.log(LOG, '弹窗请求导出当前会话');
+            readExport(120000, msg.conv || '').then(function (r) {
+                sendResponse(r);
+            }, function (e) {
+                sendResponse({ ok: false, err: 'EXPORT_ERR: ' + String((e && e.message) || e).slice(0, 200) });
+            });
+            return true;   // 保持通道: 结果是异步回的
+        });
+    } catch (e) { console.warn(LOG, '注册导出监听失败:', e && e.message); }
 
     // 内容脚本可能晚于 page.js 执行(它是异步注入的), 若错过 page-ready 就主动问一次
     setTimeout(function () { post({ __ga: 'bridge-ready' }); }, 0);

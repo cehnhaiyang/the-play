@@ -1,0 +1,16 @@
+const fs = require('fs');
+const P = 'D:/the-play/sandbox/gemini/gemini-relay-extension/bridge.js';
+const s = fs.readFileSync(P, 'utf8');
+const lines = s.split(/\r?\n/);
+const show = (a, b) => { for (let i = a - 1; i < b; i++) console.log((i + 1) + ': ' + lines[i]); };
+const find = (t) => lines.findIndex(l => l.indexOf(t) >= 0) + 1;
+console.log('BUILD line ' + find('var BUILD ='));
+console.log('exportWaiters line ' + find('exportWaiters'));
+const r = find('function readExport');
+show(r - 2, r + 13);
+console.log('---- dispatch ----');
+const d = find('task.export');
+show(d - 12, d + 12);
+console.log('---- reply ----');
+const p = find("d.__ga === 'export' && d.id");
+show(p, p + 8);

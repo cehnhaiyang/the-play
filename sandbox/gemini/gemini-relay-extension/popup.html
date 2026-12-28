@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>导出 Gemini 会话</title>
+<style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+        width: 360px; margin: 0; padding: 14px 16px 16px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        background: #1c1d21; color: #e6e7ea;
+    }
+    h1 { margin: 0 0 8px; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+    p.hint { margin: 0 0 12px; color: #9aa0aa; font-size: 12px; line-height: 1.55; }
+    p.hint code { background: #2a2c33; border-radius: 3px; padding: 0 3px; font-size: 11px; }
+    button {
+        width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; cursor: pointer;
+        background: #4b6cf7; color: #fff; font-size: 13px; font-weight: 600;
+    }
+    button:hover { background: #5b7bfa; }
+    button:disabled { background: #34373f; color: #8b909a; cursor: default; }
+    #status { margin: 10px 0 0; font-size: 12px; color: #b9bec8; min-height: 18px; word-break: break-all; }
+    #status.err { color: #ff8a80; }
+    #status.ok { color: #7ddc9b; }
+    #out { margin-top: 8px; }
+    .row { display: flex; gap: 6px; padding: 3px 0; font-size: 12px; border-top: 1px solid #2c2f36; word-break: break-all; }
+    .row:first-child { border-top: 0; }
+    .row .n { flex: 0 0 auto; color: #9aa0aa; }
+    .row .p { flex: 1 1 auto; color: #dfe3ea; }
+    .row .b { flex: 0 0 auto; color: #7f8794; }
+    .meta { margin: 10px 0 6px; font-size: 12px; color: #c9ced8; }
+    .meta b { color: #fff; }
+    .tip { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #2c2f36; color: #767d89; font-size: 11px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>导出当前 Gemini 会话</h1>
+<p class="hint">
+    导出 <b>Gemini 标签页此刻所在</b>的那条会话：全部消息 → 一个 <code>.md</code>，
+    会话里的图片 → <code>img-N.jpg</code>，md 里对应位置留 <code>![图片 N](img-N.jpg)</code> 占位符。
+    纯读页面，不触发任何生成。
+</p>
+<button id="go">导出为 Markdown + 图片</button>
+<div id="status">就绪</div>
+<div id="out"></div>
+<p class="tip">先在那个 Gemini 标签页切到要导出的会话，再点上面的按钮。文件落在浏览器下载目录下的 <code>gemini-exports/&lt;标题-时间戳&gt;/</code>。</p>
+<script src="popup.js"></script>
+</body>
+</html>

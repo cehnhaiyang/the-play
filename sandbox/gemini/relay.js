@@ -49,6 +49,8 @@ const AGENT_IDLE_MS = 40000;   // 超过这么久没有轮询即视为代理离�
 const POLL_HOLD_MS = 25000;    // 长轮询挂起时长, 须明显小于上面的判定窗口
 // 下载落盘目录: 与 relay.js 同级的 downloads/
 const DOWNLOAD_DIR = pathMod.join(__dirname, 'downloads');
+// 导出落盘目录: 与 relay.js 同级的 exports/<会话>-<时间戳>/
+const EXPORT_DIR = pathMod.join(__dirname, 'exports');
 
 let lastPollAt = 0;
 let lastBuild = null;          // 扩展上报的构建号, 用于确认"扩展是否已重载"
@@ -85,6 +87,15 @@ const read = req => new Promise(r => {
     req.on('end', () => r(Buffer.concat(chunks).toString('utf8')));
 });
 const agentOnline = () => Date.now() - lastPollAt < AGENT_IDLE_MS;
+
+// 导出落盘用的文件名清洗: 去掉路径分隔符与控制字符, 拒绝以点开头, 并限制长度。
+//   中文保留(文件名要能读), 只挡"能穿越目录"与"Windows 非法"的字符。
+function safeFileName(s, fallback) {
+    let t = String(s == null ? '' : s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim();
+    t = t.replace(/^\.+/, '');
+    if (t.length > 60) t = t.slice(0, 60).trim();
+    return t || fallback;
+}
 
 // ── 命令行反馈 ──────────────────────────────────────────────────────────────
 // 为什么需要: 前端调用此前在 relay 侧完全静默, 出了问题只能靠浏览器/curl 猜。
@@ -319,8 +330,8 @@ function handler(req, res) {
     //   EXPECT_BUILD 是 relay 侧期望的构建号, 与 bridge.js 的 BUILD 必须一致。
     if (path === '/doctor') {
         // 构建号随本次修复同步 +1: 否则 /doctor 会拿旧号比对, 把"已重载"误报成"仍是旧码"。
-        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 25;
-        const EXPECT_PB = Number(process.env.EXPECT_PB) || 36;
+        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 27;
+        const EXPECT_PB = Number(process.env.EXPECT_PB) || 37;
         const ok = agentOnline() && lastBuild === EXPECT_BUILD && lastPageBuild === EXPECT_PB;
         const why = !agentOnline() ? '扩展未连上: 检查 gemini 页面是否打开、扩展是否已加载'
             : (lastBuild !== EXPECT_BUILD ? 'bridge.js 仍是旧码(见 build): 在 chrome://extensions 重新加载扩展'
@@ -434,6 +445,72 @@ function handler(req, res) {
         const w = waitingPoll;
         if (w) { waitingPoll = null; clearTimeout(w.timer); sendJson(w.res, 200, tasks[id]); }
         else pendingTasks.push(id);
+        return;
+    }
+
+    // 导出当前会话: 整条会话 → 一个 md + 会话里的图片(jpg), 由页面打包成 zip 并触发下载。
+    //   只读 DOM, 不触发生成, 不改会话历史, 可反复调用。
+    //   ?conv= 为空 = 导出页面当前所在的那个会话; 非空且不是当前会话时会先切过去(需要侧栏可展开)。
+    //   ?timeout= 是扩展侧等待上限(毫秒, 默认 120000): 每张图都要重编码, 图多图大时耗时会长。
+    if (path === '/export') {
+        if (!agentOnline()) { sendJson(res, 200, { ok: false, err: 'browser agent offline' }); return; }
+        const cq = /[?&]conv=([^&]+)/.exec(req.url || '');
+        const tq = /[?&]timeout=([0-9]+)/.exec(req.url || '');
+        const convId = cq ? decodeURIComponent(cq[1]) : '';
+        const waitMs = tq ? Math.min(Math.max(Number(tq[1]), 5000), 180000) : 120000;
+        const id = 'x' + (++seq);
+        tasks[id] = { id: id, export: true, conv: convId, timeoutMs: waitMs, done: false };
+        // 兜底: page.js 没回执(页面被刷新/切走)时不能让调用方无限等, 到点必须给出明确失败。
+        const guard = setTimeout(() => {
+            const t = tasks[id];
+            if (!t || t.done) return;
+            t.done = true; delete tasks[id];
+            sendJson(res, 200, { ok: false, err: '导出超时(' + waitMs + 'ms): 页面未回执(是否被刷新或切走了?)' });
+        }, waitMs + 30000);
+        tasks[id].notify = () => {
+            const t = tasks[id];
+            if (!t) return;
+            clearTimeout(guard);
+            let rep = null;
+            try { rep = JSON.parse(t.text || 'null'); } catch (e) { rep = { ok: false, err: '回传非 JSON: ' + String(t.text || '').slice(0, 160) }; }
+            if (!rep || !rep.ok) {
+                log('[导出] ' + id + ' conv=' + (convId || '(当前会话)') + ' 失败: ' + ((rep && rep.err) || '?'));
+                sendJson(res, 200, rep || { ok: false, err: '空响应' });
+                delete tasks[id];
+                return;
+            }
+            // 落盘: 一个目录装 md + 全部 jpg —— 占位符 ![图片 N](img-N.jpg) 是相对路径, 必须同目录才指得到。
+            //   图片的 base64 只在这里用一次, 之后从应答里剔除: 回给调用方的是路径, 不是几百 KB 的 base64。
+            let out = null;
+            try {
+                const dir = pathMod.join(EXPORT_DIR, safeFileName(rep.base, 'gemini-chat-' + id));
+                fs.mkdirSync(dir, { recursive: true });
+                const mdName = safeFileName(rep.md_name, 'chat.md');
+                const mdPath = pathMod.join(dir, mdName.endsWith('.md') ? mdName : mdName + '.md');
+                fs.writeFileSync(mdPath, String(rep.md || ''), 'utf8');
+                const imgs = [];
+                for (const im of (rep.images || [])) {
+                    const nm = safeFileName(im && im.name, 'img.jpg');
+                    const p = pathMod.join(dir, nm);
+                    fs.writeFileSync(p, Buffer.from(String((im && im.b64) || ''), 'base64'));
+                    imgs.push({ name: nm, path: p, bytes: fs.statSync(p).size, w: im.w || 0, h: im.h || 0 });
+                }
+                out = {
+                    ok: true, conv: rep.conv || convId || null, title: rep.title || '',
+                    dir: dir, md: mdPath, md_bytes: fs.statSync(mdPath).size,
+                    images: imgs, messages: rep.messages || null, ms: rep.ms || null,
+                };
+                log('[导出] ' + id + ' ' + out.md + ' (' + out.md_bytes + 'B) + 图' + imgs.length + '张');
+            } catch (e) {
+                log('[导出] ' + id + ' 落盘失败: ' + e.message);
+                out = { ok: false, err: '写盘失败: ' + e.message, title: rep.title || '', conv: rep.conv || null };
+            }
+            sendJson(res, 200, out);
+            delete tasks[id];
+        };
+        const w = waitingPoll;
+        if (w) { waitingPoll = null; clearTimeout(w.timer); log('[派发] ' + id + ' -> agent (立即, 导出)'); sendJson(w.res, 200, tasks[id]); }
+        else { pendingTasks.push(id); log('[排队] ' + id + ' 等待 agent 轮询 (导出)'); }
         return;
     }
 

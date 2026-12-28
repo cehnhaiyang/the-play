@@ -35,5 +35,13 @@
             ],
             "run_at": "document_idle"
         }
+    ],
+    "action": {
+        "default_popup": "popup.html",
+        "default_title": "导出当前 Gemini 会话 (md + 图片)",
+        "default_icon": {}
+    },
+    "permissions": [
+        "downloads"
     ]
 }

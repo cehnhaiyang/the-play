@@ -91,6 +91,17 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
             { id: 'sensenova-6-9-flash' }
         ],
     },
+    {
+        id: 'gemini',
+        label: 'gemini',
+        note: 'gemini网页端',
+        baseUrl: 'http://127.0.0.1:8787/v1',
+        apiKey: '1',
+        models: [
+            { id: 'auto' },
+            { id: 'task_1' }
+        ],
+    },
 ];
 
 /** 比地址时忽略大小写与末尾斜杠 */

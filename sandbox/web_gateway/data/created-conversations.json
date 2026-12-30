@@ -17,6 +17,12 @@
       "createdAt": 1797913628267,
       "label": "<system-reminder>\nThe following informat",
       "model": "glm-5.3"
+    },
+    {
+      "conversationId": "6b32fd04b7fe838f8c5eb00e",
+      "createdAt": 1798503698483,
+      "label": "[model changed: assistant turns above th",
+      "model": "glm-5.4"
     }
   ]
 }

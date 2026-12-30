@@ -44,6 +44,22 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (msg.type === 'ping') { sendResponse({ ok: true, alive: true, at: Date.now() }); return; }
     // 弹窗里的「导出」: 本文件只做调度与落盘, 读会话内容的是内容脚本 + 主世界。
     //   return true = 保持通道, 结果异步回(读 DOM + 图片重编码要几秒到几十秒)。
+    // 记忆操作: 弹窗 -> 本文件 -> (找到 gemini 标签页) -> bridge.js -> page.js
+    //   为什么必须经本文件: 弹窗是扩展页面, 碰不到 gemini 页面的 DOM/会话态;
+    //   记忆的 batchexecute 只能由主世界的 page.js 带登录态发出。
+    if (msg.type === 'memory-op') {
+        doMemory(msg).then(function (r) { sendResponse(r); }, function (e) {
+            sendResponse({ ok: false, error: 'MEMORY_ERR: ' + String((e && e.message) || e) });
+        });
+        return true;
+    }
+    // 弹窗导出记忆: 把 JSON 文本落盘(弹窗一失焦就被销毁, 下载必须由 worker 发起)
+    if (msg.type === 'download-text') {
+        pDownload(dataUrlOfText(msg.text || '', msg.mime || 'application/json'), String(msg.filename || 'export.json')).then(function (r) {
+            sendResponse(r);
+        });
+        return true;
+    }
     if (msg.type === 'export-chat') {
         doExport().then(function (r) { sendResponse(r); }, function (e) {
             sendResponse({ ok: false, err: 'EXPORT_ERR: ' + String((e && e.message) || e) });
@@ -125,6 +141,26 @@ async function doDownload(m) {
 //   某个文件失败不能被写成整单成功。
 const EXPORT_SUBDIR = 'gemini-exports';   // 落在下载目录下的子目录
 
+
+// ── 记忆(Remy Memory)通道 ──────────────────────────────────────────────────
+// 链路: popup.html -> 本文件 -> bridge.js(内容脚本) -> page.js(主世界) -> batchexecute
+//   本文件只负责「找到那个 gemini 标签页」并转发, 不解析任何记忆报文。
+// 标签页选择: 与导出同一套判据 —— 优先地址里带会话 id 的那个, 否则取第一个。
+async function doMemory(m) {
+    var tabs = await pTabsQuery({ url: 'https://gemini.google.com/*' });
+    if (!tabs.length) return { ok: false, error: '没有 gemini.google.com 标签页: 先打开并登录 https://gemini.google.com/app' };
+    var withConv = tabs.filter(function (t) { return /\/app\/[0-9a-zA-Z_-]{6,}/.test(t.url || ''); });
+    var tab = (withConv.length ? withConv : tabs)[0];
+    var payload = { type: 'memory-tab', op: m.op };
+    if (m.memId != null) payload.memId = m.memId;
+    if (m.description != null) payload.description = m.description;
+    if (m.content != null) payload.content = m.content;
+    var r = await pSendToTab(tab.id, payload);
+    if (!r) return { ok: false, error: '内容脚本无回执' };
+    if (r.ok === false) return r;
+    return r;
+}
+
 function reportProgress(text) {
     try {
         var p = chrome.runtime.sendMessage({ type: 'export-progress', text: String(text || '') });
@@ -141,11 +177,11 @@ function safeSeg(s, fb) {
 // 文本 -> data:text/markdown;base64。
 //   不用 data:text/markdown,<原文>: 原文里的 % / # / 空格 会被下载器再解码一遍。
 //   也不逐字符 fromCharCode(大 md 会爆栈), 按 8KB 分块。
-function dataUrlOfText(s) {
+function dataUrlOfText(s, mime) {
     var u8 = new TextEncoder().encode(String(s == null ? '' : s));
     var CH = 8192, bin = '';
     for (var i = 0; i < u8.length; i += CH) bin += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
-    return 'data:text/markdown;charset=utf-8;base64,' + btoa(bin);
+    return 'data:' + (mime || 'text/markdown') + ';charset=utf-8;base64,' + btoa(bin);
 }
 // chrome.* 的 Promise 版包装: 出错一律转成 {ok:false}, 不抛到调用方外面
 function pTabsQuery(q) {

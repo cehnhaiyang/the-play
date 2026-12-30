@@ -12,14 +12,22 @@
         background: #1c1d21; color: #e6e7ea;
     }
     h1 { margin: 0 0 8px; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+    h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
     p.hint { margin: 0 0 12px; color: #9aa0aa; font-size: 12px; line-height: 1.55; }
     p.hint code { background: #2a2c33; border-radius: 3px; padding: 0 3px; font-size: 11px; }
     button {
-        width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; cursor: pointer;
+        padding: 9px 12px; border: 0; border-radius: 8px; cursor: pointer;
         background: #4b6cf7; color: #fff; font-size: 13px; font-weight: 600;
     }
     button:hover { background: #5b7bfa; }
     button:disabled { background: #34373f; color: #8b909a; cursor: default; }
+    button.ghost { background: #2a2c33; color: #cfd4dd; font-weight: 500; padding: 5px 9px; font-size: 12px; }
+    button.ghost:hover { background: #34373f; }
+    button.danger { background: #5a2a2a; color: #ffb4a8; font-weight: 500; padding: 5px 9px; font-size: 12px; }
+    button.danger:hover { background: #6d3232; }
+    .tabs { display: flex; gap: 6px; margin: 0 0 12px; }
+    .tabs button { flex: 1 1 0; background: #2a2c33; color: #cfd4dd; font-weight: 500; }
+    .tabs button[aria-selected="true"] { background: #4b6cf7; color: #fff; }
     #status { margin: 10px 0 0; font-size: 12px; color: #b9bec8; min-height: 18px; word-break: break-all; }
     #status.err { color: #ff8a80; }
     #status.ok { color: #7ddc9b; }
@@ -32,9 +40,26 @@
     .meta { margin: 10px 0 6px; font-size: 12px; color: #c9ced8; }
     .meta b { color: #fff; }
     .tip { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #2c2f36; color: #767d89; font-size: 11px; line-height: 1.6; }
+    .bar { display: flex; gap: 6px; margin: 0 0 10px; }
+    .bar button { flex: 1 1 0; }
+    .card { border: 1px solid #2c2f36; border-radius: 8px; padding: 8px; margin: 0 0 8px; background: #21232a; }
+    .card .id { font-size: 11px; color: #7f8794; word-break: break-all; margin-bottom: 4px; }
+    .card textarea { width: 100%; resize: vertical; font: 12px/1.5 ui-monospace, Consolas, monospace;
+        background: #1c1d21; color: #e6e7ea; border: 1px solid #34373f; border-radius: 6px; padding: 6px; }
+    .card .desc { margin-bottom: 6px; }
+    .card .acts { display: flex; gap: 6px; margin-top: 6px; }
+    .card .acts button { flex: 1 1 0; }
+    .note { margin: 0 0 8px; color: #9aa0aa; font-size: 12px; }
+    [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<div class="tabs">
+    <button id="tab-chat" aria-selected="true">导出会话</button>
+    <button id="tab-mem" aria-selected="false">记忆</button>
+</div>
+
+<section id="panel-chat">
 <h1>导出当前 Gemini 会话</h1>
 <p class="hint">
     导出 <b>Gemini 标签页此刻所在</b>的那条会话：全部消息 → 一个 <code>.md</code>，
@@ -42,9 +67,25 @@
     纯读页面，不触发任何生成。
 </p>
 <button id="go">导出为 Markdown + 图片</button>
+<p class="tip">先在那个 Gemini 标签页切到要导出的会话，再点上面的按钮。文件落在浏览器下载目录下的 <code>gemini-exports/&lt;标题-时间戳&gt;/</code>。</p>
+</section>
+
+<section id="panel-mem" hidden>
+<h2>记忆（已保存的信息）</h2>
+<p class="note">
+    走网页端「已保存的信息」背后的 Remy 记忆接口。<b>只能覆盖/删除已存在的条目</b> ——
+    接口没有新建，新增记忆只能在对话里让 Gemini 自己记。
+</p>
+<div class="bar">
+    <button id="mem-list">读取记忆</button>
+    <button id="mem-export" class="ghost">导出 JSON</button>
+</div>
+<div id="mem-list-out"></div>
+<p class="tip">编辑：点「保存」= 提交该条的描述与正文；「删除」不可撤销。导出 JSON 会落到下载目录。</p>
+</section>
+
 <div id="status">就绪</div>
 <div id="out"></div>
-<p class="tip">先在那个 Gemini 标签页切到要导出的会话，再点上面的按钮。文件落在浏览器下载目录下的 <code>gemini-exports/&lt;标题-时间戳&gt;/</code>。</p>
 <script src="popup.js"></script>
 </body>
 </html>

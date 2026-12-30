@@ -10,7 +10,7 @@
     // page.js 的独立版本号: bridge 的 BUILD 只证明 bridge 重载了, 证明不了本文件也重载了
     //   —— 两者是分开注入的 content script, 实测出现过 bridge 已是新码而 page.js 仍是旧码。
     //   每个回传都带上它, 于是"跑的是哪版 page.js"成为可查事实。
-    var PB = 37;
+    var PB = 39;
     // 守卫改为"版本比较"而非"存在即退出"。
     //   旧写法 `if (window.__GA_PAGE) return;` 的代价是: 重载扩展后旧实例仍在页面里占着标记,
     //   新实例一进来就被挡掉, 于是新代码永远跑不起来(实测: 消息收到了却回不出 report)。
@@ -279,7 +279,11 @@
         'auto':       { modeId: 'cf41b0e0dd7d53e5', modelNum: 6, capTail: 1 },
         'flash-lite': { modeId: 'cf41b0e0dd7d53e5', modelNum: 6, capTail: 1 },
         'flash':      { modeId: 'fbb127bbb056c959', modelNum: 1, capTail: 1 },
-        'pro':        { modeId: '9d8ca3786ebdfbea', modelNum: 3, capTail: 1 }
+        'pro':        { modeId: '9d8ca3786ebdfbea', modelNum: 3, capTail: 1 },
+        // task_1: 任务界面(「任务」分段)的 Helium 档。它不是 modelId, 而是
+        //   inner[49] = userSelectedFeatureMode = 40 (前端 _.eHe = _.Og(a,50,b))。
+        //   modeId/modelNum 与 auto 同, 靠 featureMode 把请求切进 Helium。
+        'task_1':     { modeId: 'cf41b0e0dd7d53e5', modelNum: 6, capTail: 1, featureMode: 40 }
     };
     var TIER_DEFAULT = 'auto';
     // 归一化前端传来的 model：只认上述 4 个名字（含少量别名与原始 id 兜底）。
@@ -290,6 +294,7 @@
         if (/^(gemini[-_ ]?)?flash[-_ ]?lite$/.test(k) || k === 'lite') return 'flash-lite';
         if (/^(gemini[-_ ]?)?flash$/.test(k)) return 'flash';
         if (/^(gemini[-_ ]?)?pro$/.test(k)) return 'pro';
+        if (/^task[-_ ]?1$/.test(k)) return 'task_1';
         for (var t in TIER) { if (TIER[t].modeId === k) return t; }
         return null;
     }
@@ -297,7 +302,7 @@
         var t = normalizeTier(model);
         if (!t) return null;
         var s = TIER[t];
-        return { tier: t, modeId: s.modeId, modelNum: s.modelNum, capTail: s.capTail };
+        return { tier: t, modeId: s.modeId, modelNum: s.modelNum, capTail: s.capTail, featureMode: s.featureMode };
     }
     // 旧 DOM 路(直连关闭时)仍用这张表把名字映射成 data-mode-id；保持向后兼容。
     var MODE = {
@@ -1485,7 +1490,7 @@
             (capTail == null ? 1 : capTail), null, null, (modelNum == null ? 6 : modelNum), 1, sessionid];
     }
     // 构造 81 位 inner 请求数组(字段位置对照 Gemini-API _generate)。
-    function buildInner(prompt, lang, cid, rid, rcid, modelNum, extThink) {
+    function buildInner(prompt, lang, cid, rid, rcid, modelNum, extThink, featureMode) {
         var a = new Array(81);
         for (var i = 0; i < 81; i++) a[i] = null;
         a[0] = [prompt, 0, null, null, null, null, 0];
@@ -1505,6 +1510,9 @@
         a[68] = 1;
         a[79] = (modelNum == null ? 6 : modelNum);
         a[80] = extThink ? 2 : 1;
+        // 第 50 位(userSelectedFeatureMode): 前端 _.eHe = _.Og(a,50,b), 落到 JSON 数组下标 49。
+        //   实测: 仅此一项 = 40, 其余(短模型头 + modeId cf41…)不变, 服务端返回 served="Helium"。
+        if (featureMode != null) a[49] = featureMode;
         a[59] = uuidUpper();
         return a;
     }
@@ -1549,7 +1557,7 @@
         var sessionid = uuidUpper();
         var spec = tierSpec(opts.model) || tierSpec(TIER_DEFAULT);
         var modeId = spec.modeId, modelNum = spec.modelNum, capTail = spec.capTail;
-        var inner = buildInner(prompt, lang, opts.cid || '', opts.rid || '', opts.rcid || '', modelNum, !!opts.extendedThinking);
+        var inner = buildInner(prompt, lang, opts.cid || '', opts.rid || '', opts.rcid || '', modelNum, !!opts.extendedThinking, spec.featureMode);
         var mh = modelHeaderFor(modeId, capTail, modelNum, sessionid);
         var params = 'hl=' + encodeURIComponent(lang) + '&_reqid=' + reqid + '&rt=c';
         if (W.cfb2h) params += '&bl=' + encodeURIComponent(W.cfb2h);
@@ -2140,6 +2148,82 @@
         });
     }
 
+    // ── 记忆(Remy Memory): 导出 / 编辑 / 删除 ────────────────────────────────
+    // 网页端「已保存的信息」(/saved-info) 读的是 Remy 记忆, 走三个 batchexecute:
+    //   ListRemyMemories   rc=s3QzUb  入参 [null]                     → JSON 字符串 [[[id,"remy",desc,content,ts],...],null,["remy"]]
+    //   UpdateRemyMemory   rc=VAsXTd  入参 [id,"remy",desc,content]   → 成功 [true,[entry]] / 失败 [false]
+    //   DeleteRemyMemory   rc=Suu1dc  入参 [id]                       → 成功 [true]
+    // 实测(2026-12-24): 给 VAsXTd 传一个不存在的 id 返回 [false] —— 没有「新建记忆」的 RPC,
+    //   故导入只能覆盖已存在的条目(新建只能靠对话里让 Gemini 自己记)。
+    function memCall(rpcid, inner) {
+        var at = getAt();
+        if (!at) return Promise.resolve({ ok: false, error: 'NO_AT' });
+        var params = 'rpcids=' + rpcid + '&source-path=%2Fapp';
+        if (W.cfb2h) params += '&bl=' + encodeURIComponent(W.cfb2h);
+        if (W.FdrFJe) params += '&f.sid=' + encodeURIComponent(W.FdrFJe);
+        params += '&hl=zh-CN&_reqid=' + (Math.floor(Math.random() * 1e6)) + '&rt=c';
+        var url = 'https://gemini.google.com' + IDX + '/_/BardChatUi/data/batchexecute?' + params;
+        var body = 'f.req=' + encodeURIComponent(JSON.stringify([[ [rpcid, JSON.stringify(inner), null, 'generic'] ]])) + '&at=' + encodeURIComponent(at) + '&';
+        return fetch(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8', 'x-same-domain': '1' },
+            body: body, credentials: 'include'
+        }).then(function (r) {
+            return r.text().then(function (t) {
+                // wrb.fr 的载荷是一个「JSON 字符串」而不是对象, 需要二次 JSON.parse
+                var m = /\["wrb\.fr","[^"]+","((?:[^"\\]|\\.)*)"/.exec(String(t));
+                if (!m) return { ok: false, error: 'NO_PAYLOAD http=' + r.status, status: r.status, raw: String(t).replace(/\s+/g, ' ').slice(0, 200) };
+                var payload = null;
+                try { payload = JSON.parse('"' + m[1] + '"'); } catch (e) { return { ok: false, error: 'PAYLOAD_ESCAPE', status: r.status }; }
+                var arr = null;
+                try { arr = JSON.parse(payload); } catch (e2) { return { ok: false, error: 'PAYLOAD_PARSE', status: r.status, raw: String(payload).slice(0, 200) }; }
+                return { ok: r.status === 200, status: r.status, payload: arr };
+            });
+        }, function (e) { return { ok: false, error: 'NET:' + String((e && e.message) || e).slice(0, 120) }; });
+    }
+    function memList() {
+        return memCall('s3QzUb', [null]).then(function (r) {
+            if (!r.ok) return { ok: false, error: r.error || ('HTTP ' + r.status) };
+            var arr = r.payload, list = (Array.isArray(arr) && Array.isArray(arr[0])) ? arr[0] : [];
+            var items = [];
+            for (var i = 0; i < list.length; i++) {
+                var e = list[i];
+                if (!Array.isArray(e)) continue;
+                items.push({ id: String(e[0] || ''), namespace: String(e[1] || ''), description: String(e[2] || ''), content: String(e[3] || ''), updated: Number(e[4]) || 0 });
+            }
+            return { ok: true, count: items.length, items: items };
+        });
+    }
+    function memUpdate(memId, description, content) {
+        var id = String(memId || '').trim();
+        if (!id) return Promise.resolve({ ok: false, error: 'EMPTY_ID' });
+        return memCall('VAsXTd', [id, 'remy', String(description == null ? '' : description), String(content == null ? '' : content)]).then(function (r) {
+            if (!r.ok) return { ok: false, error: r.error || ('HTTP ' + r.status) };
+            var ok = !!(Array.isArray(r.payload) && r.payload[0] === true);
+            var en = (ok && Array.isArray(r.payload[1])) ? r.payload[1] : null;
+            return {
+                ok: ok,
+                error: ok ? '' : 'REJECTED(条目不存在或字段被拒)',
+                entry: en ? { id: en[0], namespace: en[1], description: en[2], content: en[3], updated: en[4] } : null
+            };
+        });
+    }
+    function memDelete(memId) {
+        var id = String(memId || '').trim();
+        if (!id) return Promise.resolve({ ok: false, error: 'EMPTY_ID' });
+        return memCall('Suu1dc', [id]).then(function (r) {
+            if (!r.ok) return { ok: false, error: r.error || ('HTTP ' + r.status) };
+            return { ok: !!(Array.isArray(r.payload) && r.payload[0] === true), error: 'REJECTED' };
+        });
+    }
+    function memHandle(d) {
+        var op = String(d.op || '');
+        if (op === 'list') return memList();
+        if (op === 'update') return memUpdate(d.memId, d.description, d.content);
+        if (op === 'delete') return memDelete(d.memId);
+        return Promise.resolve({ ok: false, error: 'UNKNOWN_OP:' + op });
+    }
+
     // 消息监听: 用一个"当前代"指针而不是每次 addEventListener。
     //   重载扩展会让本文件在新实例里再跑一次, 若只是每次挂新监听, 旧监听不会消失,
     //   同一条 videos 消息会被旧实例(旧代码)先处理并回一个没有 report 的响应
@@ -2184,6 +2268,15 @@
                 window.postMessage({ __ga: 'export', id: d.id, pb: PB, report: r }, '*');
             }, function (e) {
                 window.postMessage({ __ga: 'export', id: d.id, pb: PB, report: { ok: false, err: 'EXPORT_ERR: ' + String(e && e.message || e).slice(0, 200) } }, '*');
+            });
+            return;
+        }
+        // 记忆(Remy Memory): 导出/编辑/删除都走这里。只碰 batchexecute, 与生成链路无关。
+        if (d.__ga === 'memory') {
+            memHandle(d).then(function (r) {
+                window.postMessage({ __ga: 'memory', id: d.id, pb: PB, report: r }, '*');
+            }, function (e) {
+                window.postMessage({ __ga: 'memory', id: d.id, pb: PB, report: { ok: false, error: 'MEMORY_ERR: ' + String(e && e.message || e).slice(0, 200) } }, '*');
             });
             return;
         }

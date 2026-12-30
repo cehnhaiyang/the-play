@@ -21,11 +21,12 @@
     // 构建号: 每次改动本文件或 page.js 都必须手动 +1。
     // 用途: 它随轮询上报, relay 在 /doctor 里回显, 于是"扩展是否已重载"成为可查事实 ——
     //   此前多次在用户重载前就发测试, 跑的是旧码却把结果当成新码的结论, 结论因此作废。
-    var BUILD = 27;
+    var BUILD = 28;
     var polling = false;
     var pendingResult = null;   // {id, thinking, text, served} 等待回传
     var videoWaiters = {};      // id -> resolve, 等待 page.js 回捞视频结果
     var exportWaiters = {};     // id -> resolve, 等待 page.js 导出会话结果
+    var memoryWaiters = {};     // id -> resolve, 等待 page.js 记忆读写结果
     var pageBuild = null;       // page.js 上报的版本号, 用于确认它是否也重载了
 
     // 所有外发消息带 from 标记: 同窗口 postMessage 的 ev.source === window,
@@ -120,6 +121,28 @@
             }, ms || 120000);
             exportWaiters[id] = function (r) { clearTimeout(timer); resolve(r); };
             post({ __ga: 'export', id: id, conv: conv || '' });
+        });
+    }
+
+
+    // 记忆读写: 让 page.js 去发 batchexecute(s3QzUb / VAsXTd / Suu1dc)。
+    //   为什么不在本文件直接 fetch: 本文件在隔离世界, 跨源请求按页面来源处理仍受 CORS 限制;
+    //   只有主世界(page.js)能带登录态发 Gemini 的同源 batchexecute。
+    //   时限 20s: 这些 RPC 都是小报文, 超时即如实报失败, 不静默挂住。
+    function readMemory(op, payload, ms) {
+        return new Promise(function (resolve) {
+            var id = 'm' + Date.now() + Math.floor(Math.random() * 1000);
+            var timer = setTimeout(function () {
+                if (memoryWaiters[id]) { delete memoryWaiters[id]; resolve({ ok: false, error: '页面未在时限内响应记忆请求' }); }
+            }, ms || 20000);
+            memoryWaiters[id] = function (r) { clearTimeout(timer); resolve(r); };
+            var m = { __ga: 'memory', id: id, op: op };
+            if (payload) {
+                if (payload.memId != null) m.memId = payload.memId;
+                if (payload.description != null) m.description = payload.description;
+                if (payload.content != null) m.content = payload.content;
+            }
+            post(m);
         });
     }
 
@@ -280,6 +303,14 @@
             }
             return;
         }
+        if (d.__ga === 'memory' && d.id) {
+            var mw = memoryWaiters[d.id];
+            if (mw) {
+                delete memoryWaiters[d.id];
+                mw(d.report || { ok: false, error: 'page.js 回执缺少 report' });
+            }
+            return;
+        }
         if (d.__ga === 'export' && d.id) {
             var ew = exportWaiters[d.id];
             if (ew) {
@@ -304,6 +335,18 @@
     //   时限 120s: 每张图都要 canvas 重编码, 图多图大时慢; 到点如实报失败, 不静默挂住。
     try {
         chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+            // 弹窗里的记忆操作: 导出(list) / 编辑(update) / 删除(delete)
+            // 类型用 'memory-tab' 而非 'memory-op': 'memory-op' 是弹窗发给 service worker 的,
+            //   runtime.sendMessage 也会广播到本内容脚本, 两边同时应答会造成重复响应。
+            if (msg && msg.type === 'memory-tab') {
+                console.log(LOG, '记忆操作(经 worker 转来)', msg.op);
+                readMemory(msg.op, msg, 20000).then(function (r) {
+                    sendResponse(r);
+                }, function (e) {
+                    sendResponse({ ok: false, error: 'MEMORY_ERR: ' + String((e && e.message) || e).slice(0, 200) });
+                });
+                return true;   // 保持通道: 结果是异步回的
+            }
             if (!msg || msg.type !== 'export-chat') return;
             console.log(LOG, '弹窗请求导出当前会话');
             readExport(120000, msg.conv || '').then(function (r) {

@@ -330,8 +330,8 @@ function handler(req, res) {
     //   EXPECT_BUILD 是 relay 侧期望的构建号, 与 bridge.js 的 BUILD 必须一致。
     if (path === '/doctor') {
         // 构建号随本次修复同步 +1: 否则 /doctor 会拿旧号比对, 把"已重载"误报成"仍是旧码"。
-        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 27;
-        const EXPECT_PB = Number(process.env.EXPECT_PB) || 37;
+        const EXPECT_BUILD = Number(process.env.EXPECT_BUILD) || 28;
+        const EXPECT_PB = Number(process.env.EXPECT_PB) || 39;
         const ok = agentOnline() && lastBuild === EXPECT_BUILD && lastPageBuild === EXPECT_PB;
         const why = !agentOnline() ? '扩展未连上: 检查 gemini 页面是否打开、扩展是否已加载'
             : (lastBuild !== EXPECT_BUILD ? 'bridge.js 仍是旧码(见 build): 在 chrome://extensions 重新加载扩展'

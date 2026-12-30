@@ -45,7 +45,7 @@ Gemini 官方 API 要 API Key、要计费；而网页版本质上也是同一批
 
 ## 支持的模型
 
-请求体的 `model` 只认这 4 个名字（都落到官方「基础」档，不会误进付费 PLUS/ADVANCED 档）。免费账号里 `auto` 与 `flash-lite` 是同一个底层档：
+请求体的 `model` 只认这 5 个名字（`auto` / `flash-lite` / `flash` / `pro` 落到官方「基础」档，不会误进付费 PLUS/ADVANCED 档；`task_1` 是任务界面那档）。免费账号里 `auto` 与 `flash-lite` 是同一个底层档：
 
 | `model` | 底层 modeId | 底层家族 | 免费账号 |
 |---|---|---|---|
@@ -53,9 +53,13 @@ Gemini 官方 API 要 API Key、要计费；而网页版本质上也是同一批
 | `flash-lite` | `cf41b0e0dd7d53e5` | flash-lite | ✅ 与 auto 同档 |
 | `flash` | `fbb127bbb056c959` | flash | ⚠️ 需付费，免费账号会被服务端兜底 |
 | `pro` | `9d8ca3786ebdfbea` | pro | ⚠️ 需付费，免费账号会被服务端兜底 |
+| `task_1` | `cf41b0e0dd7d53e5` | flash-lite（**任务界面 Helium**） | ✅ 可用，`served` 返回 `Helium` |
 
-> 别名（`gemini-flash` / `gemini-pro` / `gemini-flash-lite`）与原始 16 位 id 也能识别，其余值回落到 `auto`。
+> 别名（`gemini-flash` / `gemini-pro` / `gemini-flash-lite` / `task-1`）与原始 16 位 id 也能识别，其余值回落到 `auto`。
 > `flash` / `pro` 的 id 已内置，付费账号可直接用；免费账号调用会退回自动档或报错，属套餐限制。
+> **`task_1` 不是 modelId**：Helium 属于「任务」界面，靠 `inner[49] = userSelectedFeatureMode = 40` 切换
+> （前端源码 `_.eHe = function(a,b){ return _.Og(a,50,b) }`，第 50 位字段 = JSON 下标 49）。
+> 其余字段（短模型头、modeId `cf41…`、modelNum 6）与 `auto` 完全相同；实测响应 `payload[42]` 为 `Helium`。
 
 ## 快速开始
 
@@ -84,6 +88,7 @@ Gemini 官方 API 要 API Key、要计费；而网页版本质上也是同一批
 | `GET /export?conv=<id>` | **导出当前会话**：整条会话 → 一个 md + 图片 jpg，落盘到 `gemini/exports/`（只读，不触发生成；**日常请用扩展弹窗，见下节**） |
 | `GET /download?conv=<id>` | 借扩展 worker 带登录态下载视频到本地 |
 | `GET /doctor` | 自检：relay / 扩展 / 构建号是否对齐 |
+| （扩展弹窗）记忆 | 点图标 → 「记忆」页签：读取 / 导出 JSON / 编辑 / 删除「已保存的信息」，见下节 |
 | `GET /status` | 代理在线状态、构建号、队列长度 |
 
 ## 导出会话（md + 图片）
@@ -194,6 +199,39 @@ md 长这样：
 - **附件只列文件名**：同一附件在 DOM 里出现两处（`aria-label="对话.md"` 与标签文本「对话」），只保留带扩展名的那个。
 - **局限**：思考块不导出（免费账号该字段恒为空）；`sources-list`（网页来源）导出时是空壳，不导出；图片一律转 jpeg，原本是 png/webp 的会重新编码，透明背景变白底；文件名取自侧栏标题（侧栏未展开时退用第一条提问）。
 
+## 记忆（已保存的信息 / Remy 记忆）
+
+网页端「已保存的信息」页面(`/saved-info`)背后是 **Remy 记忆**，走三个 batchexecute：
+
+| 用途 | rpcid | 端点 | 入参 | 成功回执 |
+|---|---|---|---|---|
+| 列表 | `s3QzUb` | `/BardFrontendService.ListRemyMemories` | `[null]` | 载荷是 JSON 字符串：`[[[id,"remy",desc,content,ts],…],null,["remy"]]` |
+| 更新 | `VAsXTd` | `/BardFrontendService.UpdateRemyMemory` | `[id,"remy",desc,content]` | `[true,[entry]]`；失败 `[false]` |
+| 删除 | `Suu1dc` | `/BardFrontendService.DeleteRemyMemory` | `[id]` | `[true]` |
+
+**没有「新建记忆」的 RPC。** 给 `VAsXTd` 传一个不存在的 id 只会返回 `[false]`（已实测），
+所以插件里的导入只能**覆盖已存在的条目**；新增记忆仍只能在对话里让 Gemini 自己记。
+另有一套旧版 Saved Info 接口（`ZKcapf` ListMemories / `xVRQX` CreateMemory / `Ok9j9b` DeleteMemory 等），
+当前账号下 `ZKcapf` 列表恒为空 —— 数据都在 Remy 那套里。
+
+### 入口：点扩展图标 → 「记忆」页签
+
+- **读取记忆**：列出全部条目（id / 更新时间 / 描述 / 正文）。
+- **编辑**：改「描述」与「正文」两个框，点「保存」→ `VAsXTd`。
+- **删除**：点「删除」→ `Suu1dc`（不可撤销）。
+- **导出 JSON**：把当前列表落盘成 `gemini-memories-<时间戳>.json`（下载目录）。
+
+链路与导出会话同一条：
+
+```
+popup.js  --chrome.runtime.sendMessage({type:"memory-op",op:"list|update|delete"})-->  background.js
+          --chrome.tabs.sendMessage({type:"memory-tab",…})-->  bridge.js
+          --window.postMessage({__ga:"memory",…})-->  page.js  (主世界: 唯一能带登录态发 batchexecute 的地方)
+```
+
+为什么不能由 relay 直接发：relay 是 Node，没有登录 cookie；为什么不能由弹窗发：弹窗是扩展页面，
+跨源请求按扩展来源处理，受 CORS 限制（这些 batchexecute 只认同源 `gemini.google.com`）。
+
 ## 工作原理（关键点）
 
 ### 1) 为什么要走浏览器扩展
@@ -231,8 +269,8 @@ gemini/
 ├── exports/                     /export 的落盘目录(md + jpg, 每次一个子目录)
 └── gemini-relay-extension/
     ├── manifest.json            MV3 清单(action.default_popup + downloads 权限)
-    ├── popup.html               扩展弹窗: 点图标后的小面板
-    ├── popup.js                 弹窗逻辑: 发一条 export-chat, 显示结果
+    ├── popup.html               扩展弹窗: 两个页签(导出会话 / 记忆)
+    ├── popup.js                 弹窗逻辑: 「导出会话」页签 + 「记忆」页签(读取/导出/编辑/删除)
     ├── page.js                  主世界：CSRF 抓取 / 直连发送 / 响应解析
     ├── bridge.js                隔离世界：与 relay 长轮询
     └── background.js            Service Worker：带登录态下载视频 / 调度并落盘会话导出
@@ -254,7 +292,8 @@ gemini/
 ## 维护须知
 
 - 改 `page.js` / `bridge.js` → **必须**在 `chrome://extensions` 重新加载扩展 **并刷新 Gemini 页面**（这一步只有人工能做）。
+- 改 `popup.html` / `popup.js` / `background.js` → 也要在 `chrome://extensions` 重新加载扩展（弹窗与 worker 都是扩展包的一部分）。
 - 改 `relay.js` → 重启 relay 进程即可。
 - 三者版本号必须对齐，`/doctor` 会校验：
-  当前 `page.js PB=37` · `bridge.js BUILD=27` · `relay.js EXPECT_BUILD=27 EXPECT_PB=37`。
+  当前 `page.js PB=39` · `bridge.js BUILD=28` · `relay.js EXPECT_BUILD=28 EXPECT_PB=39`。
   `ready:true` 才表示三端是同一次构建。

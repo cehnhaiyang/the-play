@@ -29,10 +29,46 @@
             "PingFang SC",
             "Microsoft YaHei",
             sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
     }
 
     * {
         box-sizing: border-box;
+    }
+
+    /* 明确交互元素指针语义，避免继承拖动/默认光标 */
+    button:not(:disabled),
+    select:not(:disabled),
+    input[type="checkbox"]:not(:disabled),
+    a[href] {
+        cursor: pointer;
+    }
+
+    button:disabled,
+    select:disabled,
+    input:disabled,
+    textarea:disabled {
+        cursor: not-allowed;
+    }
+
+    /* 窄面板内的细滚动条，减少视觉噪音与横向空间占用 */
+    *::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+    }
+
+    *::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    *::-webkit-scrollbar-thumb {
+        background: rgba(100, 116, 139, 0.28);
+        border-radius: 9999px;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+        background: rgba(71, 85, 105, 0.45);
     }
 }
 

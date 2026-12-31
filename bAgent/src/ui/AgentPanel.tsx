@@ -66,7 +66,7 @@ const sessionLabel = (session: AgentSessionMeta): string =>
  * 它们长得完全一样（同级、同权重），写三遍就是三处可能改漏的地方 ——
  * 而漏掉的那一个不会报错，只会在悬停时颜色不一样。
  */
-const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30';
+const SESSION_BUTTON = 'h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40';
 
 /**
  * 压缩档位候选。
@@ -141,7 +141,7 @@ const TabPanel = ({ id, children }: { id: AgentTab; children: ReactNode }) => (
         id={`agent-tabpanel-${id}`}
         role="tabpanel"
         aria-labelledby={`agent-tab-${id}`}
-        className="min-h-0 flex-1 overflow-y-auto p-2.5"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3"
     >
         {children}
     </div>
@@ -154,9 +154,9 @@ const TabPanel = ({ id, children }: { id: AgentTab; children: ReactNode }) => (
  * 一遍的话，改一次边框色就得改四处 —— 而漏掉的那一处不会有任何提示。
  */
 const Banner = ({ tone, children }: { tone: 'amber' | 'rose'; children: ReactNode }) => (
-    <div className={`shrink-0 border-b px-3 py-1.5 text-[11px] leading-relaxed ${tone === 'rose'
-        ? 'border-rose-500/30 bg-rose-500/10 text-rose-700'
-        : 'border-amber-600/30 bg-amber-500/10 text-amber-700'}`}
+    <div className={`shrink-0 border-b px-3 py-2 text-[12px] leading-relaxed ${tone === 'rose'
+        ? 'border-rose-200 bg-rose-50 text-rose-800'
+        : 'border-amber-200 bg-amber-50 text-amber-800'}`}
     >
         {children}
     </div>
@@ -669,7 +669,7 @@ const AgentPanel = ({
         <nav
             role="tablist"
             aria-label="Agent 面板"
-            className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-slate-900/[0.07] px-1.5 py-1 scrollbar-hide"
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/70 px-2 py-1.5 scrollbar-hide"
         >
             {AGENT_TABS.map((entry) => (
                 <button
@@ -688,9 +688,9 @@ const AgentPanel = ({
                     tabIndex={tab === entry.id ? 0 : -1}
                     onClick={() => setTab(entry.id)}
                     onKeyDown={onTabKeyDown}
-                    className={`shrink-0 rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${tab === entry.id
-                        ? 'bg-fuchsia-500/15 text-fuchsia-700'
-                        : 'text-slate-500 hover:bg-slate-900/[0.06] hover:text-slate-700'
+                    className={`shrink-0 rounded-lg px-3 py-1.5 text-[12px] transition ${tab === entry.id
+                        ? 'bg-fuchsia-50 font-semibold text-fuchsia-700 ring-1 ring-inset ring-fuchsia-200/80'
+                        : 'font-medium text-slate-600 hover:bg-white hover:text-slate-900'
                         }`}
                 >
                     {entry.label}
@@ -706,7 +706,7 @@ const AgentPanel = ({
                     type="button"
                     onClick={onOpenSettings}
                     title="服务商与模型配置"
-                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] text-slate-500 transition hover:bg-slate-900/[0.06] hover:text-slate-700"
+                    className="h-7 shrink-0 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-slate-600 transition hover:border-slate-200 hover:bg-white hover:text-slate-900"
                 >
                     设置
                 </button>
@@ -720,7 +720,7 @@ const AgentPanel = ({
                 <button
                     type="button"
                     onClick={() => void act({ type: 'stop' })}
-                    className="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-500/20"
+                    className="h-7 shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[12px] font-semibold text-rose-700 transition hover:bg-rose-100"
                 >
                     停止
                 </button>
@@ -729,7 +729,7 @@ const AgentPanel = ({
                 type="button"
                 onClick={() => void act({ type: 'clear' })}
                 disabled={busy || messages.length === 0}
-                className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] text-slate-500 transition hover:text-slate-700 disabled:opacity-30"
+                className="h-7 shrink-0 rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-slate-600 transition hover:border-slate-200 hover:bg-white hover:text-slate-900 disabled:opacity-40"
             >
                 清空
             </button>
@@ -748,7 +748,7 @@ const AgentPanel = ({
      * 都不碰历史（见 renameSession），拦它只会让用户以为改名坏了。
      */
     const sessionBar = sessions.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1 border-b border-slate-900/[0.07] px-2 py-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 bg-white px-2.5 py-2">
             {renaming ? (
                 <>
                     <input
@@ -767,19 +767,19 @@ const AgentPanel = ({
                         maxLength={AGENT_SESSION_TITLE_MAX}
                         aria-label="会话名"
                         placeholder="会话名（留空则用第一条提问）"
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[12px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-slate-900/25"
+                        className="h-7 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[12px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
                     />
                     <button
                         type="button"
                         onClick={commitRename}
-                        className="shrink-0 rounded-lg bg-fuchsia-500/15 px-2 py-1 text-[10px] font-medium text-fuchsia-700 transition hover:bg-fuchsia-500/20"
+                        className="h-7 shrink-0 rounded-lg bg-fuchsia-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-fuchsia-500"
                     >
                         确定
                     </button>
                     <button
                         type="button"
                         onClick={() => setRenaming(null)}
-                        className="shrink-0 rounded-lg px-2 py-1 text-[10px] text-slate-500 transition hover:text-slate-700"
+                        className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
                     >
                         取消
                     </button>
@@ -795,7 +795,7 @@ const AgentPanel = ({
                         disabled={!canEdit}
                         aria-label="切换会话"
                         title={canEdit ? '切换会话' : '运行中不能切换会话'}
-                        className="min-h-0 min-w-0 flex-1 rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-slate-900/25 disabled:opacity-40"
+                        className="h-7 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-800 outline-none transition hover:border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-40"
                     >
                         {sessions.map((session) => (
                             <option key={session.id} value={session.id}>{sessionLabel(session)}</option>
@@ -868,7 +868,7 @@ const AgentPanel = ({
             )}
 
             {limitNotice && (
-                <div className="pointer-events-none absolute bottom-24 left-1/2 z-20 -translate-x-1/2 rounded-xl bg-slate-900/90 px-3 py-2 text-[11px] font-medium text-white shadow-lg">
+                <div className="pointer-events-none absolute bottom-28 left-1/2 z-20 -translate-x-1/2 rounded-xl bg-slate-900 px-3.5 py-2 text-[12px] font-medium text-white shadow-lg">
                     上下文超限，请先压缩
                 </div>
             )}
@@ -883,7 +883,7 @@ const AgentPanel = ({
                       提示条与引擎的丢弃判据共用一份（collectDroppedRules）。
                     */}
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-700">
+                        <div className="mb-2.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -895,7 +895,7 @@ const AgentPanel = ({
             {tab === 'headers' && (
                 <TabPanel id="headers">
                     {droppedHint(rules) && (
-                        <div className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-relaxed text-amber-700">
+                        <div className="mb-2.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800">
                             {droppedHint(rules)}
                         </div>
                     )}
@@ -930,34 +930,40 @@ const AgentPanel = ({
                     {sessionBar}
                     <div
                         aria-live="polite"
-                        className={`flex shrink-0 items-center border-b border-slate-900/[0.07] px-3 py-1 text-[10px] ${state?.contextFull ? 'bg-amber-500/10 text-amber-700' : 'bg-slate-900/[0.03] text-slate-500'}`}
+                        className={`flex shrink-0 items-center gap-1.5 border-b border-slate-200/80 px-3 py-1.5 text-[11px] tabular-nums ${state?.contextFull ? 'bg-amber-50 font-medium text-amber-800' : 'bg-slate-50/70 text-slate-600'}`}
                     >
-                        {contextStatus}
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${state?.contextFull ? 'bg-amber-500' : 'bg-emerald-500'}`} aria-hidden="true" />
+                        <span>{contextStatus}</span>
                     </div>
                     <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                         {messages.length === 0 && !streaming ? (
-                            <p className="p-4 text-[12px] leading-relaxed text-slate-500">
-                                在已登录的页面里执行脚本。模型可以直接调用页面自己的函数、读带凭证的
-                                fetch 结果，并在跨页面导航后继续同一轮任务。
-                            </p>
+                            <div className="p-5">
+                                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
+                                    <p className="text-[13px] font-semibold text-slate-800">已就绪，输入指令即可开始</p>
+                                    <p className="mt-1.5 text-[12px] leading-relaxed text-slate-600">
+                                        在已登录的页面里执行脚本。模型可以直接调用页面自己的函数、读带凭证的
+                                        fetch 结果，并在跨页面导航后继续同一轮任务。
+                                    </p>
+                                </div>
+                            </div>
                         ) : (
-                            <ul className="divide-y divide-slate-900/10">
+                            <ul className="divide-y divide-slate-200/80">
                                 {hiddenMessages.length > 0 && (
-                                    <li className="bg-slate-900/[0.025] px-3 py-2">
+                                    <li className="bg-slate-50 px-3 py-2">
                                         <button
                                             type="button"
                                             onClick={() => setHistoryExpandedFor(hiddenExpanded ? null : lastBoundaryId)}
-                                            className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-1 py-1 text-left text-[10px] text-slate-600 transition hover:bg-slate-900/[0.06] hover:text-slate-800"
+                                            className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-left text-[11px] text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
                                             title={hiddenExpanded ? '收起分界线之前的消息' : '展开分界线之前的消息'}
                                         >
-                                            <span className="font-semibold text-slate-700">分界线前消息已收起</span>
-                                            <span className="font-mono text-slate-400">
+                                            <span className="font-semibold text-slate-800">分界线前消息已收起</span>
+                                            <span className="font-mono text-slate-500">
                                                 #1–#{hiddenMessages.length} · {hiddenMessages.length} 条
                                             </span>
                                             {hiddenSummaryCount > 0 && (
-                                                <span className="text-fuchsia-700">含 {hiddenSummaryCount} 次历史压缩摘要</span>
+                                                <span className="font-medium text-fuchsia-700">含 {hiddenSummaryCount} 次历史压缩摘要</span>
                                             )}
-                                            <span className="ml-auto shrink-0 rounded-md bg-slate-900/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                            <span className="ml-auto shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
                                                 {hiddenExpanded ? '收起' : '展开'}
                                             </span>
                                         </button>
@@ -976,30 +982,30 @@ const AgentPanel = ({
                         )}
                     </div>
 
-                    <div className="shrink-0 border-t border-slate-900/10 p-2">
+                    <div className="shrink-0 border-t border-slate-200 bg-slate-50/80 p-2.5">
                         {/*
                           次要动作放在输入框上方，不占标题栏。
                           标题栏宽有限，塞进「停止 / 压缩 / 导出 /
                           简洁 / 清空 / 收起」六个按钮会把标签挤到看不见；
                           排不下时允许换行，而不是被裁掉。
                         */}
-                        <div className="mb-2 flex flex-wrap items-center gap-1.5 px-0.5">
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5">
                             <button
                                 type="button"
                                 onClick={() => void act({ type: 'compact' })}
                                 disabled={busy || state?.compacting || !state?.canCompact}
                                 title="把分界线之后的完整累积上下文压成摘要；压缩后按档位只保留末尾原文，分界线上可回退"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
                             >
                                 {state?.compacting ? '压缩中…' : '压缩上下文'}
                             </button>
-                            <span className="h-3 w-px bg-slate-900/10" />
+                            <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
                             <button
                                 type="button"
                                 onClick={() => exportAgentSession(messages)}
                                 disabled={messages.length === 0}
                                 title="导出完整会话（含推理过程）"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
                             >
                                 导出
                             </button>
@@ -1008,7 +1014,7 @@ const AgentPanel = ({
                                 onClick={() => exportAgentSession(messages, { includeReasoning: false })}
                                 disabled={messages.length === 0}
                                 title="导出不含推理过程的版本（适合分享）"
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
                             >
                                 简洁版
                             </button>
@@ -1024,37 +1030,41 @@ const AgentPanel = ({
                                 onClick={openImportPicker}
                                 disabled={!canEdit}
                                 title={canEdit ? '导入导出的 .md 会话文件为新会话' : '运行中不能导入会话'}
-                                className="shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-30"
+                                className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
                             >
                                 导入
                             </button>
-                            <span
-                                className="ml-auto shrink-0 text-[10px] font-semibold text-slate-500"
-                                title="压缩档位：压缩后只发送末尾对应比例的原文（0.6 = 只留 40%，1 = 只留摘要）"
-                            >
-                                档位
-                            </span>
-                            {/*
-                              压缩档位：只决定压缩后保留末尾多少原文（0.4 留六成、
-                              0.6 留四成、0.8 留两成、1 只留摘要）。摘要器每次都读
-                              分界线之后的完整累积上下文，与档位无关。
-                              它是**用户的选择**而不是模型能改的东西 —— 压缩会改写上下文，
-                              留多少该由人定。所以按钮放在这里而不是让模型调。
-                            */}
-                            {COMPACT_RATIOS.map((ratio) => (
-                                <button
-                                    key={ratio}
-                                    type="button"
-                                    onClick={() => void act({ type: 'set-compact-ratio', ratio })}
-                                    disabled={busy || state?.compacting}
-                                    className={`shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-medium transition disabled:opacity-30 ${state?.compactRatio === ratio
-                                        ? 'bg-fuchsia-500/15 text-fuchsia-700'
-                                        : 'text-slate-400 hover:bg-slate-900/[0.06] hover:text-slate-700'
-                                        }`}
+                            <div className="ml-auto flex shrink-0 items-center gap-1">
+                                <span
+                                    className="text-[11px] font-medium text-slate-600"
+                                    title="压缩档位：压缩后只发送末尾对应比例的原文（0.6 = 只留 40%，1 = 只留摘要）"
                                 >
-                                    {ratio}
-                                </button>
-                            ))}
+                                    档位
+                                </span>
+                                {/*
+                                  压缩档位：只决定压缩后保留末尾多少原文（0.4 留六成、
+                                  0.6 留四成、0.8 留两成、1 只留摘要）。摘要器每次都读
+                                  分界线之后的完整累积上下文，与档位无关。
+                                  它是**用户的选择**而不是模型能改的东西 —— 压缩会改写上下文，
+                                  留多少该由人定。所以按钮放在这里而不是让模型调。
+                                */}
+                                <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                                    {COMPACT_RATIOS.map((ratio) => (
+                                        <button
+                                            key={ratio}
+                                            type="button"
+                                            onClick={() => void act({ type: 'set-compact-ratio', ratio })}
+                                            disabled={busy || state?.compacting}
+                                            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition disabled:opacity-40 ${state?.compactRatio === ratio
+                                                ? 'bg-white font-semibold text-fuchsia-700 shadow-sm'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                                }`}
+                                        >
+                                            {ratio}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
                         <div className="flex items-end gap-1.5">
                             <textarea
@@ -1071,13 +1081,13 @@ const AgentPanel = ({
                                 rows={2}
                                 placeholder="Enter 发送，Shift+Enter 换行"
                                 disabled={busy || state?.contextFull}
-                                className="min-h-0 flex-1 resize-none rounded-xl border border-slate-900/10 bg-slate-900/[0.05] px-3 py-2 font-mono text-[13px] leading-relaxed text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-900/25 focus:bg-slate-900/[0.08] disabled:opacity-50"
+                                className="min-h-[56px] max-h-40 flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-[13px] leading-relaxed text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 disabled:bg-slate-100 disabled:opacity-60"
                             />
                             <button
                                 type="button"
                                 onClick={send}
                                 disabled={busy || !input.trim() || state?.contextFull}
-                                className="shrink-0 rounded-xl bg-indigo-500 px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                                className="h-[56px] shrink-0 rounded-xl bg-indigo-600 px-4 text-[13px] font-semibold text-white shadow-sm transition hover:bg-indigo-500 active:bg-indigo-700 disabled:opacity-40"
                             >
                                 发送
                             </button>
@@ -1115,7 +1125,7 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
     if (save === null || !visible) return null;
 
     return (
-        <p className={`mt-2 text-[10px] ${save.ok ? 'text-emerald-600/70' : 'text-rose-700'}`}>
+        <p className={`mt-2.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${save.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>
             {save.ok
                 ? '已保存并对当前页面生效。'
                 : '规则已对当前页面生效，但写入本地存储失败（配额可能已满）—— 重启浏览器后会丢失。'}
@@ -1129,10 +1139,21 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
 
 /** 正文语气。三次判断不值得 useMemo：每次快照都是新的消息对象，依赖永远在变 */
 const bodyTone = (message: AgentMessage): string => {
-    if (message.role === 'user') return 'text-slate-800';
-    if (message.role === 'assistant') return 'text-slate-700';
-    if (message.role === 'notice') return 'text-amber-700';
-    return message.ok === false ? 'text-rose-700' : 'text-emerald-700';
+    if (message.role === 'user') return 'text-slate-900';
+    if (message.role === 'assistant') return 'text-slate-800';
+    if (message.role === 'notice') return 'text-amber-800';
+    return message.ok === false ? 'text-rose-800' : 'text-emerald-800';
+};
+
+const rowSurface = (message: AgentMessage): string => {
+    if (message.role === 'user') return 'border-l-2 border-l-indigo-400 bg-slate-50/75';
+    if (message.role === 'notice') return 'border-l-2 border-l-amber-400 bg-amber-50/55';
+    if (message.role === 'tool') {
+        return message.ok === false
+            ? 'border-l-2 border-l-rose-400 bg-rose-50/45'
+            : 'border-l-2 border-l-emerald-400/80 bg-white';
+    }
+    return 'border-l-2 border-l-transparent bg-white';
 };
 
 const MessageRow = ({
@@ -1221,23 +1242,23 @@ const MessageRow = ({
     if (message.compaction) {
         const compaction = message.compaction;
         return (
-            <li className="border-y border-fuchsia-500/15 bg-fuchsia-500/[0.045] px-3.5 py-2.5">
-                <div className="mb-1 flex items-center gap-2">
-                    <span className="rounded bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fuchsia-700">
+            <li className="border-y border-fuchsia-200/80 bg-fuchsia-50/55 px-3.5 py-2.5">
+                <div className="mb-1.5 flex items-center gap-2">
+                    <span className="rounded bg-fuchsia-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-fuchsia-800">
                         #{number}
                     </span>
-                    <span className="h-px flex-1 bg-fuchsia-500/20" />
-                    <span className="text-[10px] font-semibold text-fuchsia-700">上下文已压缩</span>
-                    <span className="h-px flex-1 bg-fuchsia-500/20" />
+                    <span className="h-px flex-1 bg-fuchsia-200" />
+                    <span className="text-[11px] font-semibold text-fuchsia-800">上下文已压缩</span>
+                    <span className="h-px flex-1 bg-fuchsia-200" />
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-500">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
                     <span>已压缩 {compaction.coveredMessages} 条</span>
-                    <span className="font-mono">{compaction.beforeTokens} → {compaction.afterTokens} tok</span>
-                    {compaction.overBudget && <span className="font-semibold text-amber-700">压缩后仍超预算</span>}
+                    <span className="font-mono tabular-nums">{compaction.beforeTokens} → {compaction.afterTokens} tok</span>
+                    {compaction.overBudget && <span className="font-semibold text-amber-800">压缩后仍超预算</span>}
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="font-medium text-fuchsia-700 transition hover:text-fuchsia-900"
+                        className="rounded px-1.5 py-0.5 font-medium text-fuchsia-700 transition hover:bg-fuchsia-100 hover:text-fuchsia-900"
                     >
                         {expanded ? '收起摘要' : '查看摘要'}
                     </button>
@@ -1246,13 +1267,13 @@ const MessageRow = ({
                         onClick={onRevertCompaction}
                         disabled={!canEdit}
                         title={canEdit ? '回退这次及之后的压缩，保留全部消息' : '运行中或压缩中不能回退压缩'}
-                        className="font-medium text-amber-700 transition hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-30"
+                        className="rounded px-1.5 py-0.5 font-medium text-amber-700 transition hover:bg-amber-100 hover:text-amber-900 disabled:opacity-40"
                     >
                         回退
                     </button>
                 </div>
                 {expanded && (
-                    <pre className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white/60 p-2 font-mono text-[10px] leading-relaxed text-slate-600">
+                    <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-fuchsia-200/70 bg-white p-2.5 font-mono text-[11px] leading-relaxed text-slate-700">
                         {compaction.summary}
                     </pre>
                 )}
@@ -1261,14 +1282,21 @@ const MessageRow = ({
     }
 
     return (
-        <li className="group px-3.5 py-2.5">
-            <div className="mb-0.5 flex items-center gap-1.5">
-                <span className="font-mono text-[10px] text-slate-400">#{number}</span>
-                <span className={`rounded px-1 py-0.5 font-mono text-[10px] ${message.role === 'notice' ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
+        <li className={`group px-3.5 py-2.5 transition-colors ${rowSurface(message)}`}>
+            <div className="mb-1 flex items-center gap-1.5">
+                <span className="font-mono text-[11px] tabular-nums text-slate-500">#{number}</span>
+                <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium ${message.role === 'notice'
+                    ? 'bg-amber-100 text-amber-800'
+                    : message.role === 'user'
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : message.role === 'tool' && message.ok === false
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-slate-200/70 text-slate-700'}`}
+                >
                     {badge}
                 </span>
                 {message.usage && (
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500">
                         {message.usage.totalTokens} tok
                     </span>
                 )}
@@ -1276,23 +1304,23 @@ const MessageRow = ({
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="ml-auto text-[10px] text-slate-500 hover:text-slate-700"
+                        className="ml-auto rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-800"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
                 )}
                 {/*
-                  复制与两条历史编辑操作，都在悬停时出现。
+                  复制与两条历史编辑操作，在悬停或键盘聚焦时出现。
 
                   复制**不受 canEdit 限制** —— 它只读，运行中照样该能复制。
                   所以它单独一块，与下面那块（引擎不允许改动时整体消失）分开。
                 */}
-                <span className={`${long ? '' : 'ml-auto'} flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100`}>
+                <span className={`${long ? '' : 'ml-auto'} flex shrink-0 gap-0.5 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100`}>
                     <button
                         type="button"
                         onClick={onCopy}
                         title="复制这条的完整内容"
-                        className="text-[10px] text-slate-500 hover:text-sky-700"
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-sky-50 hover:text-sky-700"
                     >
                         {copied ? '已复制' : '复制'}
                     </button>
@@ -1303,12 +1331,12 @@ const MessageRow = ({
                   正确答案 —— 界面禁用比让用户点了没反应好。
                 */}
                 {canEdit && (
-                    <span className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100">
+                    <span className="flex shrink-0 gap-0.5 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
                         <button
                             type="button"
                             onClick={onRewind}
                             title="回退到这条之前（这条及之后的全部移除），提问会填回输入框"
-                            className="text-[10px] text-slate-500 hover:text-amber-700"
+                            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-amber-50 hover:text-amber-700"
                         >
                             回退
                         </button>
@@ -1316,7 +1344,7 @@ const MessageRow = ({
                             type="button"
                             onClick={onRemove}
                             title="只删这一条"
-                            className="text-[10px] text-slate-500 hover:text-rose-700"
+                            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-rose-50 hover:text-rose-700"
                         >
                             删除
                         </button>
@@ -1331,23 +1359,29 @@ const MessageRow = ({
               助手气泡没有 intent 与脚本，于是自然退化成「推理 → 正文」。
             */}
             {intent && (
-                <p className="mb-1 text-[11px] leading-relaxed text-slate-600">{intent}</p>
+                <p className="mb-1.5 text-[12px] leading-relaxed text-slate-700">{intent}</p>
             )}
 
             {message.reasoning && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[11px] leading-relaxed text-slate-500">
-                    {message.reasoning}
-                </pre>
+                <div className="mb-1.5 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <div className="border-b border-slate-200/80 px-2 py-1 text-[11px] font-semibold text-slate-500">推理过程</div>
+                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words p-2 font-mono text-[11px] leading-relaxed text-slate-600">
+                        {message.reasoning}
+                    </pre>
+                </div>
             )}
 
             {message.script && expanded && (
-                <pre className="mb-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-slate-900/[0.04] p-1.5 font-mono text-[11px] leading-relaxed text-slate-500">
-                    {message.script}
-                </pre>
+                <div className="mb-1.5 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <div className="border-b border-slate-200/80 px-2 py-1 text-[11px] font-semibold text-slate-500">执行脚本</div>
+                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words p-2 font-mono text-[11px] leading-relaxed text-slate-700">
+                        {message.script}
+                    </pre>
+                </div>
             )}
 
             {shown && (
-                <pre className={`whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed ${tone}`}>
+                <pre className={`whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed ${tone}`}>
                     {shown}
                 </pre>
             )}
@@ -1409,14 +1443,14 @@ const MessageRowMemo = memo(MessageRow, (prev, next) => (
  * 隔出来之后，增量只重渲这一个节点。
  */
 const StreamingBubble = memo(({ content, reasoning }: { content: string; reasoning: string }) => (
-    <div className="border-t border-slate-900/10 px-3 py-2">
+    <div className="border-t border-slate-200 bg-fuchsia-50/25 px-3.5 py-2.5">
         {reasoning && (
-            <pre className="mb-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-500">
+            <pre className="mb-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200/80 bg-white/80 p-2 font-mono text-[11px] leading-relaxed text-slate-600">
                 {reasoning}
             </pre>
         )}
         {content && (
-            <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-slate-700">
+            <pre className="whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed text-slate-800">
                 {content}
             </pre>
         )}
@@ -1475,15 +1509,15 @@ const FieldInput = ({
     tone?: string;
 }) => (
     <label className="block min-w-0">
-        <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-slate-400">{label}</span>
+        <span className="mb-1 block text-[11px] font-semibold text-slate-600">{label}</span>
         <input
             value={value}
             placeholder={placeholder}
             onChange={(event) => onChange(event.target.value)}
             spellCheck={false}
-            className={`w-full rounded-lg border border-slate-900/10 bg-slate-900/[0.05] px-2 py-1 font-mono text-[10px] outline-none transition focus:border-slate-900/25 ${tone || 'text-slate-800'}`}
+            className={`w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[12px] outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 ${tone || 'text-slate-900'}`}
         />
-        {hint && <span className="mt-0.5 block truncate text-[10px] text-slate-400">{hint}</span>}
+        {hint && <span className="mt-1 block truncate text-[11px] text-slate-500">{hint}</span>}
     </label>
 );
 
@@ -1509,52 +1543,55 @@ const RuleSection = ({
 
     return (
         <section>
-            <div className="mb-1.5 flex items-start justify-between gap-2">
+            <div className="mb-2 flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h4 className={`text-[11px] font-bold ${tone}`}>{title}</h4>
-                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">{desc}</p>
+                    <div className="flex items-center gap-1.5">
+                        <h4 className={`text-[12px] font-bold ${tone}`}>{title}</h4>
+                        <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-slate-600">{rules.length}</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">{desc}</p>
                 </div>
                 <button
                     type="button"
                     onClick={() => onChange([...rules, emptyFieldRule()])}
-                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-700 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
+                    className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                 >
                     新增
                 </button>
             </div>
 
             {rules.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-900/10 px-2 py-2 text-[10px] text-slate-400">还没有规则。</p>
+                <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-3 py-3 text-center text-[12px] text-slate-500">还没有规则。</p>
             ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                     {rules.map((rule, index) => (
                         <div
                             key={rule.id || index}
-                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-slate-900/10 bg-slate-900/[0.04]' : 'border-slate-900/10 bg-slate-900/[0.06] opacity-60'}`}
+                            className={`rounded-xl border p-2.5 transition ${rule.enabled ? 'border-slate-200 bg-white shadow-sm' : 'border-slate-200 bg-slate-50 opacity-70'}`}
                         >
-                            <div className="mb-1 flex items-center gap-1.5">
+                            <div className="mb-2 flex items-center gap-1.5">
                                 <input
                                     type="checkbox"
                                     checked={rule.enabled}
                                     onChange={(event) => update(index, 'enabled', event.target.checked)}
-                                    className="h-3 w-3 accent-fuchsia-400"
+                                    className="h-3.5 w-3.5 accent-fuchsia-600"
                                 />
-                                <span className="text-[10px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
+                                <span className="text-[11px] font-medium text-slate-700">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isFieldRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700" title="目标键为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800" title="目标键为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(rules.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
+                                    className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
                                 >
                                     删除
                                 </button>
                             </div>
                             {/* 面板窄，字段竖排；不并排是为了让输入框有足够宽度写字 */}
-                            <div className="space-y-1">
+                            <div className="space-y-2">
                                 <FieldInput label="URL 匹配" value={rule.urlPattern} placeholder="*（全部）" onChange={(v) => update(index, 'urlPattern', v)} />
                                 <FieldInput
                                     label="目标键"
@@ -1591,13 +1628,13 @@ const RulesTab = ({
           能力边界必须写出来。不写的话，用户遇到"改了没反应"会一直以为
           是自己规则写错了，而真正的原因在架构上（钩子只装在页面主世界）。
         */}
-        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[10px] leading-relaxed text-slate-500">
-            规则作用于<strong className="text-slate-600">当前页面的 JS</strong>（XHR / fetch / 存储）。
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+            规则作用于<strong className="text-slate-800">当前页面的 JS</strong>（XHR / fetch / 存储）。
             以下不生效：Web Worker / Service Worker 内部解析、跨域 iframe 内的请求、
-            页面在注入前就存下了 <code className="text-slate-600">JSON.parse</code> 引用、WASM 解析。
+            页面在注入前就存下了 <code className="rounded bg-white px-1 py-0.5 text-slate-700">JSON.parse</code> 引用、WASM 解析。
             <br />
-            存储规则只覆盖 <code className="text-slate-600">storage.getItem(k)</code>，
-            不覆盖 <code className="text-slate-600">storage[k]</code> 这种具名属性读法。
+            存储规则只覆盖 <code className="rounded bg-white px-1 py-0.5 text-slate-700">storage.getItem(k)</code>，
+            不覆盖 <code className="rounded bg-white px-1 py-0.5 text-slate-700">storage[k]</code> 这种具名属性读法。
         </div>
 
         <RuleSection
@@ -1610,7 +1647,7 @@ const RulesTab = ({
         <RuleSection
             title="请求体篡改"
             desc="在请求发出前修改 JSON Body 中的目标字段。"
-            tone="text-violet-300"
+            tone="text-violet-700"
             rules={rules.requestRules}
             onChange={(requestRules) => onChange({ ...rules, requestRules })}
         />
@@ -1641,55 +1678,58 @@ const HeadersTab = ({
     };
 
     return (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h4 className="text-[11px] font-bold text-amber-700">请求头注入</h4>
-                    <p className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
+                    <div className="flex items-center gap-1.5">
+                        <h4 className="text-[12px] font-bold text-amber-700">请求头注入</h4>
+                        <span className="rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-slate-600">{headers.length}</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600">
                         修改或注入 HTTP Request Headers，例如 Authorization、User-Agent。
-                        <strong className="text-slate-600"> 值留空表示删除该请求头。</strong>
+                        <strong className="text-slate-800"> 值留空表示删除该请求头。</strong>
                     </p>
                 </div>
                 <button
                     type="button"
                     onClick={() => onChange([...headers, emptyHeaderRule()])}
-                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-700 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
+                    className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                 >
                     新增
                 </button>
             </div>
 
             {headers.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-900/10 px-2 py-2 text-[10px] text-slate-400">还没有请求头规则。</p>
+                <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-3 py-3 text-center text-[12px] text-slate-500">还没有请求头规则。</p>
             ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                     {headers.map((rule, index) => (
                         <div
                             key={rule.id || index}
-                            className={`rounded-lg border p-1.5 ${rule.enabled ? 'border-slate-900/10 bg-slate-900/[0.04]' : 'border-slate-900/10 bg-slate-900/[0.06] opacity-60'}`}
+                            className={`rounded-xl border p-2.5 transition ${rule.enabled ? 'border-slate-200 bg-white shadow-sm' : 'border-slate-200 bg-slate-50 opacity-70'}`}
                         >
-                            <div className="mb-1 flex items-center gap-1.5">
+                            <div className="mb-2 flex items-center gap-1.5">
                                 <input
                                     type="checkbox"
                                     checked={rule.enabled}
                                     onChange={(event) => update(index, 'enabled', event.target.checked)}
-                                    className="h-3 w-3 accent-amber-400"
+                                    className="h-3.5 w-3.5 accent-amber-600"
                                 />
-                                <span className="text-[10px] text-slate-500">{rule.enabled ? '启用中' : '已禁用'}</span>
+                                <span className="text-[11px] font-medium text-slate-700">{rule.enabled ? '启用中' : '已禁用'}</span>
                                 {isHeaderRuleDropped(rule) && (
-                                    <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700" title="Header 名为空，引擎会跳过这条规则">
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800" title="Header 名为空，引擎会跳过这条规则">
                                         会被跳过
                                     </span>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => onChange(headers.filter((_, i) => i !== index))}
-                                    className="ml-auto shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
+                                    className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
                                 >
                                     删除
                                 </button>
                             </div>
-                            <div className="space-y-1">
+                            <div className="space-y-2">
                                 <FieldInput label="URL 匹配" value={rule.urlPattern} placeholder="*（全部）" onChange={(v) => update(index, 'urlPattern', v)} />
                                 <FieldInput label="Header 名" value={rule.headerName} placeholder="例如 Authorization" onChange={(v) => update(index, 'headerName', v)} />
                                 <FieldInput
@@ -1817,24 +1857,24 @@ const StorageTab = ({ pageUrl }: { pageUrl: string }) => {
     return (
         <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-                <p className="text-[10px] leading-relaxed text-slate-400">
-                    改完即时生效。这里显示的是<strong className="text-slate-600">真实值</strong>，
+                <p className="text-[11px] leading-relaxed text-slate-600">
+                    改完即时生效。这里显示的是<strong className="text-slate-800">真实值</strong>，
                     页面 JS 读到的可能被规则改写。
                 </p>
                 <button
                     type="button"
                     onClick={() => void refresh()}
                     disabled={loading}
-                    className="shrink-0 rounded-lg border border-slate-900/10 bg-slate-900/5 px-2 py-0.5 text-[10px] text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900 disabled:opacity-40"
+                    className="h-7 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40"
                 >
                     {loading ? '读取中…' : '刷新'}
                 </button>
             </div>
 
             {error && (
-                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[10px] text-rose-700">
+                <div className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] text-rose-800">
                     <span className="min-w-0">{error}</span>
-                    <button type="button" onClick={() => setError('')} className="shrink-0 text-rose-700/70 hover:text-rose-900">关闭</button>
+                    <button type="button" onClick={() => setError('')} className="shrink-0 font-medium text-rose-700 hover:text-rose-900">关闭</button>
                 </div>
             )}
 
@@ -1897,22 +1937,22 @@ const StorageGroup = ({
     const keys = Object.keys(data);
 
     return (
-        <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.03]">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <button
                 type="button"
                 onClick={onToggle}
-                className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left transition hover:bg-slate-900/[0.04]"
+                className="flex w-full items-center gap-2 bg-slate-50/70 px-3 py-2 text-left transition hover:bg-slate-100/70"
             >
-                <span className="text-[10px] text-slate-600">{expanded ? '▾' : '▸'}</span>
-                <span className="text-[11px] text-slate-700">{title}</span>
-                <span className="ml-auto font-mono text-[10px] text-slate-400">{keys.length}</span>
+                <span className="text-[11px] text-slate-500">{expanded ? '▾' : '▸'}</span>
+                <span className="text-[12px] font-semibold text-slate-800">{title}</span>
+                <span className="ml-auto rounded-full bg-slate-200/70 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-slate-700">{keys.length}</span>
             </button>
 
             {expanded && (
                 keys.length === 0 ? (
-                    <p className="border-t border-slate-900/10 px-2 py-1.5 text-[10px] text-slate-400">没有数据。</p>
+                    <p className="border-t border-slate-200 px-3 py-2.5 text-[11px] text-slate-500">没有数据。</p>
                 ) : (
-                    <ul className="divide-y divide-slate-900/10 border-t border-slate-900/10">
+                    <ul className="divide-y divide-slate-200/80 border-t border-slate-200">
                         {keys.map((key) => (
                             <StorageRow key={key} name={key} value={data[key]} onSave={onSave} onDelete={onDelete} />
                         ))}
@@ -1960,14 +2000,14 @@ const StorageRow = ({
     const long = value.length > 80;
 
     return (
-        <li className="px-2 py-1.5">
+        <li className="px-3 py-2">
             <div className="flex items-center gap-1.5">
-                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-600" title={name}>{name}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-slate-700" title={name}>{name}</span>
                 {long && (
                     <button
                         type="button"
                         onClick={() => setExpanded((v) => !v)}
-                        className="shrink-0 text-[10px] text-slate-400 transition hover:text-slate-700"
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 hover:text-indigo-800"
                     >
                         {expanded ? '收起' : '展开'}
                     </button>
@@ -1975,7 +2015,7 @@ const StorageRow = ({
                 <button
                     type="button"
                     onClick={() => onDelete(name)}
-                    className="shrink-0 text-[10px] text-slate-400 transition hover:text-rose-700"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
                 >
                     删除
                 </button>
@@ -1987,7 +2027,7 @@ const StorageRow = ({
                     onBlur={commit}
                     spellCheck={false}
                     rows={3}
-                    className="mt-0.5 w-full resize-y rounded border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-1 font-mono text-[10px] text-slate-700 outline-none focus:border-slate-900/25"
+                    className="mt-1 w-full resize-y rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15"
                 />
             ) : (
                 <input
@@ -1998,7 +2038,7 @@ const StorageRow = ({
                         if (event.key === 'Enter') { event.preventDefault(); commit(); }
                     }}
                     spellCheck={false}
-                    className="mt-0.5 w-full rounded border border-slate-900/10 bg-slate-900/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-slate-700 outline-none focus:border-slate-900/25"
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50/60 px-2 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15"
                 />
             )}
         </li>
@@ -2071,13 +2111,13 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
     useEffect(() => { setInput(''); setSearchHint(''); }, [pageUrl]);
 
     return (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Encoded Token</label>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Encoded Token</label>
                 <button
                     type="button"
                     onClick={() => void findJwt()}
-                    className="rounded-lg border border-slate-900/10 bg-slate-900/[0.06] px-2 py-0.5 text-[10px] text-slate-600 transition hover:bg-slate-900/[0.12] hover:text-slate-900"
+                    className="h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                 >
                     自动查找
                 </button>
@@ -2089,36 +2129,36 @@ const JwtTab = ({ pageUrl }: { pageUrl: string }) => {
                 placeholder="请粘贴 JWT，例如 eyJhbGciOi…"
                 spellCheck={false}
                 rows={3}
-                className="w-full resize-y rounded-lg border border-slate-900/10 bg-slate-900/[0.05] p-2 font-mono text-[10px] leading-relaxed text-slate-700 outline-none transition focus:border-rose-500/50"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white p-2.5 font-mono text-[12px] leading-relaxed text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-rose-400 focus:ring-2 focus:ring-rose-500/15"
             />
 
             {searchHint && (
-                <div className="rounded-lg border border-slate-900/10 bg-slate-900/[0.04] px-2 py-1.5 text-[10px] text-slate-600">{searchHint}</div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">{searchHint}</div>
             )}
 
             {decoded?.error && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-700">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
                     无法解析：{decoded.error}
                 </div>
             )}
 
             {/* 上下叠放：面板窄，Header 与 Payload 并排会把两边都挤成竖排单字 */}
             <JwtPanel title="Header" tone="text-rose-700" content={decoded?.header || '// Header info'} />
-            <JwtPanel title="Payload" tone="text-violet-300" content={decoded?.payload || '// Payload data'} />
+            <JwtPanel title="Payload" tone="text-violet-700" content={decoded?.payload || '// Payload data'} />
 
-            <p className="text-[10px] leading-relaxed text-slate-400">
+            <p className="text-[11px] leading-relaxed text-slate-500">
                 只做解码。改 payload 会让签名失效（签名覆盖的正是 payload），
-                这类改写请让 Agent 用 <code className="font-mono">tokens</code> 工具做。
+                这类改写请让 Agent 用 <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-slate-700">tokens</code> 工具做。
             </p>
         </div>
     );
 };
 
 const JwtPanel = ({ title, tone, content }: { title: string; tone: string; content: string }) => (
-    <div className="flex flex-col gap-1">
-        <label className={`text-[10px] font-bold uppercase tracking-wider ${tone}`}>{title}</label>
-        <div className="max-h-40 overflow-auto rounded-lg border border-slate-900/10 bg-slate-900/[0.04] p-2">
-            <pre className={`whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed ${tone}`}>{content}</pre>
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className={`border-b border-slate-200/80 bg-slate-50/70 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider ${tone}`}>{title}</div>
+        <div className="max-h-48 overflow-auto p-2.5">
+            <pre className={`whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed ${tone}`}>{content}</pre>
         </div>
     </div>
 );

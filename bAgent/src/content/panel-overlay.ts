@@ -9,7 +9,7 @@
  *
  * ## 手势为什么要宿主接管
  *
- * 标题栏与右下角把手在 iframe 里，按下时面板页把起始屏幕坐标报过来。这里立刻
+ * 标题栏与四边/四角把手在 iframe 里，按下时面板页把起始屏幕坐标报过来。这里立刻
  * 盖一层透明遮罩接管后续指针事件 —— 指针一旦移出 iframe 边界，iframe 就收不到
  * 事件了，靠它自己拖会拖到一半就断。几何由这里统一算并落盘，下次打开沿用。
  */
@@ -70,22 +70,23 @@ const mountOverlay = (): OverlayHandle => {
     host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
     const shadow = host.attachShadow({ mode: 'open' });
 
-    // 圆角与阴影在外层：iframe 会把它自己文档里的绘制裁在框内，阴影画在 iframe
-    // 里面等于看不见
+    // 圆角、细边框与阴影在外层：iframe 会把它自己文档里的绘制裁在框内，阴影画在
+    // iframe 里面等于看不见；细边框保证浮在浅色网页上时边界依然清晰。
     const surface = document.createElement('div');
     surface.style.cssText = [
         'position:absolute',
         'border-radius:16px',
         'overflow:hidden',
-        'box-shadow:0 24px 80px rgba(15,23,42,0.18)',
+        'border:1px solid rgba(15,23,42,0.12)',
+        'box-shadow:0 24px 64px rgba(15,23,42,0.18), 0 4px 16px rgba(15,23,42,0.08)',
+        'background:#ffffff',
         'pointer-events:auto',
     ].join(';');
 
     const frame = document.createElement('iframe');
     frame.src = chrome.runtime.getURL('panel.html');
     frame.title = 'Agent';
-    // 画布透明，面板外壳的 rgba 底色才透得出底下的页面
-    frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent;';
+    frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:#ffffff;';
     surface.append(frame);
     shadow.append(surface);
     document.documentElement.append(host);
@@ -112,6 +113,9 @@ const mountOverlay = (): OverlayHandle => {
     let bounds = defaultBounds();
     /** 用户动过之后，迟到的落盘值不能再把面板拽回去 */
     let touched = false;
+    /** 当前进行中的拖动/缩放清理函数，确保任何路径都能移除遮罩 */
+    let activeFinish: (() => void) | null = null;
+
     const applyBounds = (next: Bounds): void => {
         bounds = clampBounds(next);
         surface.style.left = `${bounds.left}px`;
@@ -127,6 +131,7 @@ const mountOverlay = (): OverlayHandle => {
         frame.contentWindow?.postMessage({ target: OVERLAY_MESSAGE_TARGET, kind: 'open', open }, '*');
     };
     const setOpen = (next: boolean): void => {
+        if (!next) activeFinish?.();
         open = next;
         // display:none 而不是 visibility：隐藏时焦点必须离开 iframe，否则按键还会
         // 送进看不见的面板
@@ -165,13 +170,15 @@ const mountOverlay = (): OverlayHandle => {
     };
 
     /*
-     * 手势：面板页在标题栏或任一条边按下时把起始屏幕坐标报过来，这里盖一层透明
-     * 遮罩接管后续指针事件。屏幕坐标在两份文档里是同一套，位移直接用差值。
+     * 手势：面板页在标题栏拖动超过阈值或任一条边按下时把起始屏幕坐标报过来，
+     * 这里盖一层透明遮罩接管后续指针事件。屏幕坐标在两份文档里是同一套，
+     * 位移直接用差值。
      */
     const beginGesture = (
         gesture: { mode: 'drag' } | { mode: 'resize'; dir: ResizeDirection },
         origin: { x: number; y: number },
     ): void => {
+        activeFinish?.();
         touched = true;
         const start = bounds;
         const shield = document.createElement('div');
@@ -183,6 +190,7 @@ const mountOverlay = (): OverlayHandle => {
         ].join(';');
         shadow.append(shield);
 
+        let finished = false;
         const onMove = (event: PointerEvent): void => {
             // 在窗口外松开鼠标时收不到 pointerup，回来一移动就自愈，否则遮罩一直挡着
             if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
@@ -196,19 +204,25 @@ const mountOverlay = (): OverlayHandle => {
                 : resizeFrom(start, gesture.dir, dx, dy));
         };
         const finish = (): void => {
+            if (finished) return;
+            finished = true;
+            if (activeFinish === finish) activeFinish = null;
             window.removeEventListener('pointermove', onMove, true);
             window.removeEventListener('pointerup', finish, true);
             window.removeEventListener('pointercancel', finish, true);
             window.removeEventListener('blur', finish);
+            window.removeEventListener('mouseup', finish, true);
             shield.remove();
             if (!contextAlive()) return;
             try {
                 void chrome.storage.local.set({ [BOUNDS_KEY]: bounds }).catch(() => undefined);
             } catch { /* 上下文在读完这句之前失效：位置不落盘而已 */ }
         };
+        activeFinish = finish;
         window.addEventListener('pointermove', onMove, true);
         window.addEventListener('pointerup', finish, true);
         window.addEventListener('pointercancel', finish, true);
+        window.addEventListener('mouseup', finish, true);
         window.addEventListener('blur', finish);
     };
 
@@ -218,6 +232,7 @@ const mountOverlay = (): OverlayHandle => {
         if (data?.target !== OVERLAY_MESSAGE_TARGET) return;
         if (!contextAlive()) return;
         if (data.kind === 'close') setOpen(false);
+        else if (data.kind === 'gesture-end') activeFinish?.();
         else if (data.kind === 'drag-start') beginGesture({ mode: 'drag' }, { x: data.x, y: data.y });
         else if (data.kind === 'resize-start') beginGesture({ mode: 'resize', dir: data.dir }, { x: data.x, y: data.y });
     });

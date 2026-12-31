@@ -66,11 +66,12 @@ export const OVERLAY_MESSAGE_TARGET = 'bagent-overlay';
 /** 缩放方向：四边与四角 */
 export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
-/** 面板页发给浮层宿主的控制消息（收起、开始拖动、开始缩放） */
+/** 面板页发给浮层宿主的控制消息（收起、开始拖动、开始缩放、结束手势） */
 export type OverlayHostMessage =
     | { kind: 'close' }
     | { kind: 'drag-start'; x: number; y: number }
-    | { kind: 'resize-start'; x: number; y: number; dir: ResizeDirection };
+    | { kind: 'resize-start'; x: number; y: number; dir: ResizeDirection }
+    | { kind: 'gesture-end' };
 
 /** 浮层宿主发给面板页的控制消息 */
 export type OverlayPanelMessage = { kind: 'open'; open: boolean };

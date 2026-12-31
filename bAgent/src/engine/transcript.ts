@@ -144,7 +144,7 @@ export const toolObservation = (label: string, result: string, ok: boolean): str
 export const batchHeader = (items: { ok: boolean }[]): string => {
     const failed = items.filter((i) => !i.ok).length;
     return `[this step issued ${items.length} call(s); results below; `
-        + (failed ? `${failed} of them failed.` : 'all of them succeeded.');
+        + (failed ? `${failed} of them failed.]` : 'all of them succeeded.]');
 };
 
 /**
@@ -174,7 +174,7 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
     let notes: string[] = [];
     /** 这一批已经发出去的调用，等它们的结果 */
     let pending: { id: string; name: string; arguments: string }[] = [];
-    let toolMessages: AiChatMessage[] = [];
+    let toolMessages: { msg: AiChatMessage; ok: boolean; bad: boolean }[] = [];
     /** 同批调用出自同一条 intent，还原到 assistant.tool_calls 的 content */
     let toolIntent = '';
 
@@ -188,7 +188,13 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
         if (pending.length === 0 && toolMessages.length === 0) return;
         // assistant 那条必须在 tool 消息**之前**：协议按顺序配对
         if (pending.length > 0) out.push({ role: 'assistant', content: toolIntent, tool_calls: pending });
-        out.push(...toolMessages);
+        const perCall = toolMessages.length > 1;
+        const head = perCall ? batchHeader(toolMessages) : '';
+        for (const entry of toolMessages) {
+            out.push(perCall && !entry.bad
+                ? { ...entry.msg, content: `${head}\n\n${entry.msg.content}` }
+                : entry.msg);
+        }
         pending = [];
         toolMessages = [];
         toolIntent = '';
@@ -252,12 +258,18 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
             name: message.tool || label,
             arguments: message.callArgs || '{}',
         });
+        const isBad = message.label === PROTOCOL_ERROR_LABEL;
+        const isOk = !isBad && message.ok !== false;
         toolMessages.push({
-            role: 'tool',
-            tool_call_id: callId,
-            content: message.label === PROTOCOL_ERROR_LABEL
-                ? protocolErrorObservation(message.result || '')
-                : toolObservation(label, message.result || '', message.ok !== false),
+            msg: {
+                role: 'tool',
+                tool_call_id: callId,
+                content: isBad
+                    ? protocolErrorObservation(message.result || '')
+                    : toolObservation(label, message.result || '', isOk),
+            },
+            ok: isOk,
+            bad: isBad,
         });
     }
 

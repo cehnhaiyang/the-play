@@ -35,7 +35,7 @@ export const collectDroppedRules = (rules: {
     const collectFields = (list: { enabled?: boolean; jsonPath?: string }[] | undefined, group: 'intercept' | 'request') => {
         (list || []).forEach((rule, index) => {
             if (isFieldRuleDropped(rule)) {
-                out.push({ group, index, reason: 'jsonPath 为空（或只有 "."），没有目标键的规则永远匹配不上' });
+                out.push({ group, index, reason: 'Empty key (or "." only); a rule without a target field key can never match.' });
             }
         });
     };
@@ -44,7 +44,7 @@ export const collectDroppedRules = (rules: {
     collectFields(rules.request, 'request');
 
     (rules.headers || []).forEach((rule, index) => {
-        if (isHeaderRuleDropped(rule)) out.push({ group: 'headers', index, reason: 'headerName 为空' });
+        if (isHeaderRuleDropped(rule)) out.push({ group: 'headers', index, reason: 'Empty header name.' });
     });
 
     return out;

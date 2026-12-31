@@ -165,6 +165,9 @@ export const batchHeader = (items: { ok: boolean }[]): string => {
  * 它只能以文本回灌（`[协议错误]`），作为 user 消息跟在后面 —— 这是协议层面
  * 唯一能表达"这条调用没有结果"的方式。
  */
+/** 去掉 engine.ts 给批量工具记录附加的 (i/n) 序号 */
+const stripBatchIndex = (text: string): string => text.replace(/\s*\(\d+\/\d+\)$/, '');
+
 export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
     const out: AiChatMessage[] = [];
     /** 攒起来的文本观察（系统提示 / 协议错误），按顺序合成 user 消息 */
@@ -172,6 +175,8 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
     /** 这一批已经发出去的调用，等它们的结果 */
     let pending: { id: string; name: string; arguments: string }[] = [];
     let toolMessages: AiChatMessage[] = [];
+    /** 同批调用出自同一条 intent，还原到 assistant.tool_calls 的 content */
+    let toolIntent = '';
 
     const flushNotes = () => {
         if (notes.length === 0) return;
@@ -182,13 +187,17 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
     const flushTools = () => {
         if (pending.length === 0 && toolMessages.length === 0) return;
         // assistant 那条必须在 tool 消息**之前**：协议按顺序配对
-        if (pending.length > 0) out.push({ role: 'assistant', content: '', tool_calls: pending });
+        if (pending.length > 0) out.push({ role: 'assistant', content: toolIntent, tool_calls: pending });
         out.push(...toolMessages);
         pending = [];
         toolMessages = [];
+        toolIntent = '';
     };
 
     for (const message of round) {
+        // notice 只给用户看，是界面补的中文提示，绝不进入模型上下文（不拼接、不转 role）
+        if (message.role === 'notice') continue;
+
         // 压缩分界线不是对话内容。生效时它由 buildTranscript 统一重建成摘要消息；
         // 失效时（用户回退到了压缩点之前）必须丢掉 —— 否则那段摘要会以一条普通
         // assistant 发言的身份留在上下文里，而它描述的是一段已经不存在的对话。
@@ -205,12 +214,7 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
             flushTools();
             flushNotes();
             if (!message.content) continue;
-            if (message.notice) {
-                // 界面补的提示不是模型说的话，原样回放等于让它读到一句自己从未写过的台词
-                notes.push(`[system notice] ${message.content}`);
-            } else {
-                out.push({ role: 'assistant', content: message.content });
-            }
+            out.push({ role: 'assistant', content: message.content });
             continue;
         }
 
@@ -236,6 +240,12 @@ export const roundToMessages = (round: AgentMessage[]): AiChatMessage[] => {
 
         if (!message.result && !message.content) continue;
         flushNotes();
+
+        if (message.label !== PROTOCOL_ERROR_LABEL && !toolIntent) {
+            const intent = stripBatchIndex(message.content);
+            // 没有 intent 时 engine.ts 写的是 'Call <label>'，那不是助手发言
+            if (intent && intent !== `Call ${label}`) toolIntent = intent;
+        }
 
         pending.push({
             id: callId,

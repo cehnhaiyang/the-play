@@ -1,0 +1,9 @@
+{
+  "name": "com.bagent.host",
+  "description": "bAgent 本机沙箱桥",
+  "path": "REPLACED_AT_INSTALL_TIME",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://ifmfiodhjnokoofnillmcienlgpdmgkd/"
+  ]
+}

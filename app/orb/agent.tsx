@@ -1158,6 +1158,7 @@ const SaveHint = ({ save }: { save: RulesSave | null }) => {
 const bodyTone = (message: AgentMessage): string => {
     if (message.role === 'user') return 'text-slate-800';
     if (message.role === 'assistant') return 'text-slate-700';
+    if (message.role === 'notice') return 'text-amber-700';
     return message.ok === false ? 'text-rose-700' : 'text-emerald-700';
 };
 
@@ -1187,7 +1188,7 @@ const MessageRow = ({
      * 这种界面文案 —— 不标出来，用户会以为那是模型自己说的。导出件里两边
      * 早就分开了（见 agent-export.ts 的 sectionHeading）。
      */
-    const badge = message.notice ? '界面提示' : message.label || message.tool || message.role;
+    const badge = message.role === 'notice' ? '界面提示' : message.label || message.tool || message.role;
 
     /*
      * 工具消息分两层画。
@@ -1290,7 +1291,7 @@ const MessageRow = ({
         <li className="group px-3.5 py-2.5">
             <div className="mb-0.5 flex items-center gap-1.5">
                 <span className="font-mono text-[10px] text-slate-400">#{number}</span>
-                <span className={`rounded px-1 py-0.5 font-mono text-[10px] ${message.notice ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
+                <span className={`rounded px-1 py-0.5 font-mono text-[10px] ${message.role === 'notice' ? 'bg-amber-500/15 text-amber-700' : 'bg-slate-900/10 text-slate-600'}`}>
                     {badge}
                 </span>
                 {message.usage && (
@@ -1393,7 +1394,7 @@ const MessageRow = ({
  *
  * ## 为什么逐字段比
  *
- * 判据就是"这一行画了什么"：行号、徽标取 notice / label / tool / role，语气取
+ * 判据就是"这一行画了什么"：行号、徽标取 role / label / tool，语气取
  * role 与 ok，正文取 result（工具）或 content，另有推理、脚本、用量、压缩摘要
  * 与压缩统计（条数 / token / 是否超预算）。**改这一行的渲染就要同步改这里** ——
  * 少比一个字段，那一栏此后就再也不会更新，而界面不会报错。
@@ -1401,7 +1402,6 @@ const MessageRow = ({
 const sameAgentRow = (a: AgentMessage, b: AgentMessage): boolean =>
     a.id === b.id
     && a.role === b.role
-    && a.notice === b.notice
     && a.content === b.content
     && a.label === b.label
     && a.tool === b.tool

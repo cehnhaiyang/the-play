@@ -2334,7 +2334,7 @@ const run = async () => {
     await check('label 缺失时回落到 tool 字段', async () => {
         const out = buildTranscript([
             msg({ role: 'user', content: 'q' }),
-            msg({ role: 'tool', tool: 'focus', result: 'ok' }),
+            msg({ role: 'tool', content: '聚焦页面', tool: 'focus', result: 'ok' }),
         ]);
         const toolMsg = out.find((m) => m.role === 'tool');
         assert(toolMsg && toolMsg.content.includes('[result of tool focus]'),
@@ -2371,7 +2371,7 @@ const run = async () => {
         const out = buildTranscript([
             msg({ role: 'user', content: 'q' }),
             msg({ role: 'assistant', content: '答', reasoning: '很长的思考'.repeat(50) }),
-            msg({ role: 'tool', label: 'js', tool: 'js', result: 'r', script: 'return secret();' }),
+            msg({ role: 'tool', content: '跑脚本', label: 'js', tool: 'js', result: 'r', script: 'return secret();' }),
         ]);
         const blob = JSON.stringify(out);
         assert(!blob.includes('很长的思考'), '推理不得进模型上下文（每步重发会撑爆预算）');
@@ -2397,26 +2397,29 @@ const run = async () => {
     });
 
     /**
-     * 界面自己补的提示（中断 / 空回复 / 协议错误）不是模型说的话。
+     * 界面自己补的提示（中断 / 空回复 / 协议错误）只给用户看，是中文 notice 记录。
      *
-     * 原样当 assistant 回放，模型会读到一句自己从未写过的台词 ——
-     * 例如"（模型本轮没有返回内容…）"，它会把这句界面文案当成自己的承诺。
+     * 它既不转换成任何模型 role，也不拼接 `[system notice]` 前缀 —— 一进上下文，
+     * 模型就会读到一句自己从未写过的台词，还会把界面文案当成自己的承诺。
      */
-    await check('界面补的提示按系统提示写回，不伪装成模型发言', async () => {
+    await check('notice 提示不进模型上下文，不转换成任何 role', async () => {
         const out = buildTranscript([
             msg({ role: 'user', content: 'q' }),
-            msg({ role: 'assistant', content: '（模型本轮没有返回内容，已停止。）', notice: true }),
+            msg({ role: 'notice', content: '（模型本轮没有返回内容，已停止。）' }),
+            msg({ role: 'assistant', content: '答' }),
         ]);
-        const blob = JSON.stringify(out);
-        assert(blob.includes('[system notice]'), `应按系统提示写回，实际：${blob.slice(0, 140)}`);
-        assert(!out.some((m) => m.role === 'assistant'), '不得作为 assistant 发言回放');
+        assert(out.length === 2, `notice 应被整条跳过，实际 ${out.length} 条`);
+        assert(out[0].role === 'user' && out[1].role === 'assistant', '不得作为任何模型 role 回放');
+        assert(!JSON.stringify(out).includes('已停止'), '中文界面提示不得出现在模型上下文');
+        assert(out.every((m) => ['user', 'assistant', 'tool'].includes(m.role)),
+            '模型上下文只应出现 user / assistant / tool（system 由 chat 的 options 注入）');
     });
 
     await check('连续多个观察各自成为一条 tool 消息', async () => {
         const out = buildTranscript([
             msg({ role: 'user', content: 'q' }),
-            msg({ role: 'tool', label: 'js', tool: 'js', result: 'A', callId: 'c1' }),
-            msg({ role: 'tool', label: 'sandbox·list', tool: 'sandbox', result: 'B', callId: 'c2' }),
+            msg({ role: 'tool', content: '跑脚本', label: 'js', tool: 'js', result: 'A', callId: 'c1' }),
+            msg({ role: 'tool', content: '列出目录', label: 'sandbox·list', tool: 'sandbox', result: 'B', callId: 'c2' }),
         ]);
         /*
          * 旧协议把两个观察合并成一条 user 消息。现在**必须各自一条 tool 消息**：
@@ -2521,7 +2524,7 @@ const run = async () => {
         const payload = 'y'.repeat(40000);
         const out = buildTranscript([
             msg({ role: 'user', content: 'q' }),
-            msg({ role: 'tool', label: 'js', result: payload }),
+            msg({ role: 'tool', content: '跑脚本', label: 'js', result: payload }),
             msg({ role: 'assistant', content: '看完了' }),
         ]);
         const observation = out.find((m) => m.content.includes('[result of tool'));
@@ -2565,7 +2568,7 @@ const run = async () => {
         const out = buildTranscript([
             msg({ role: 'user', content: '第一轮' }),
             msg({ role: 'assistant', content: '答一' }),
-            msg({ role: 'tool', label: 'sandbox·list', tool: 'sandbox', result: 'R' }),
+            msg({ role: 'tool', content: '列出目录', label: 'sandbox·list', tool: 'sandbox', result: 'R' }),
         ]);
         // user / assistant(答一) / assistant(tool_calls) / tool
         assert(out.length === 4, `应并进上一轮成为末尾几条，实际 ${out.length} 条`);
@@ -2843,9 +2846,11 @@ const run = async () => {
         await h.send('写个大脚本');
 
         assert(h.chats.length >= 2, `截断后应继续请求模型，实际 ${h.chats.length} 次`);
-        const fix = h.chats[1].find((m) => m.content.includes('输出长度上限'));
+        const fix = h.chats[1].find((m) => m.role === 'user' && m.content.includes('[system notice]')
+            && m.content.includes('output length limit'));
         assert(fix, `应回灌截断说明，实际：${JSON.stringify(h.chats[1])}`);
-        assert(fix.content.includes('拆小'), '必须给出"把这一步拆小"这个动作');
+        assert(fix.content.includes('Split it into smaller steps'), '必须给出"把这一步拆小"这个动作');
+        assert(!/[\u4e00-\u9fff]/.test(fix.content), '模型可见的回灌文案必须是英文');
 
         // 那半句话不得作为回答落进对话流
         assert(!h.state().messages.some((m) => m.role === 'assistant' && m.content === '我正在写一个很长的脚本，首先'),
@@ -3287,7 +3292,7 @@ const run = async () => {
         // 成功那一路同理：中性前缀不得被写成失败
         const okOut = buildTranscript([
             msg({ role: 'user', content: 'q' }),
-            msg({ role: 'tool', label: 'js', result: '{"a":1}', ok: true }),
+            msg({ role: 'tool', content: '跑脚本', label: 'js', result: '{"a":1}', ok: true }),
         ]).map((m) => m.content).join('\n');
         assert(okOut.includes('[result of tool js]'), '成功应走中性前缀');
         assert(!okOut.includes('This step did not succeed'), '成功不得带失败后缀');
@@ -3468,9 +3473,9 @@ const run = async () => {
             `应恰好尝试 ${max} 次后停止，实际 ${h.chats.length} 次`);
 
         const last = h.state().messages[h.state().messages.length - 1];
-        assert(last.notice === true, '收尾提示必须带 notice（不是模型说的话）');
-        assert(last.content.includes('protocol'), `应说明是协议问题，实际 ${last.content}`);
-        assert(last.content.includes('constrained decoding'), '应指出成因是服务商没有约束解码（否则用户只会换个说法重试）');
+        assert(last.role === 'notice', '收尾提示必须是 notice（不是模型说的话）');
+        assert(last.content.includes('调用参数无法解析'), `应说明是协议问题，实际 ${last.content}`);
+        assert(last.content.includes('约束解码'), '应指出成因是服务商没有约束解码（否则用户只会换个说法重试）');
     });
 
     /** 成功执行一次工具就归零：偶发故障不该跟着整个会话不放 */
@@ -3850,7 +3855,7 @@ const run = async () => {
         const st = h.state();
         assert(!st.messages.some((m) => m.content === '不该走到这里'),
             '越过门槛后不得再请求模型 —— 那一次请求本身就是超限的');
-        assert(!st.messages.some((m) => m.notice && /超限|limit/.test(m.content)),
+        assert(!st.messages.some((m) => m.role === 'notice' && /超限|limit/.test(m.content)),
             '超限提示不得落进对话流（它只该在界面上弹一次）');
         /*
          * 停下之后 contextFull **不**要求为真：本轮撑爆的是 transcript（含脚本
@@ -4046,11 +4051,11 @@ const run = async () => {
     });
 
     /**
-     * 摘要器输入不能只看结果：工具消息的意图、参数、脚本、成败、返回值
-     * 都是完整上下文的一部分。这条工具位于本次要保留的尾部（m8），
-     * 仍必须进摘要器 —— 档位与摘要器输入无关。
+     * 摘要器与主循环共用 buildTranscript(live)：工具调用必须是成对的
+     * assistant.tool_calls + role:'tool'，参数在 arguments 里、结果在 tool 消息里。
+     * 这条工具位于本次要保留的尾部（m8），仍必须进摘要器 —— 档位与摘要器输入无关。
      */
-    await check('摘要器收到工具消息的完整字段，包括本次保留的尾部', async () => {
+    await check('摘要器收到成对的 tool_calls 与 tool 消息，包括本次保留的尾部', async () => {
         const h = await buildAgentHarness();
         const list = Array.from({ length: 10 }, (_, i) => (
             { id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: `消息${i}`, at: i }
@@ -4074,12 +4079,46 @@ const run = async () => {
         assert(record && record.coveredMessages === 10,
             '摘要器必须读入包括工具在内的全部 10 条');
 
-        const blob = h.chats[h.chats.length - 1].map((m) => m.content).join('\n');
-        for (const piece of ['点击购买按钮', "document.querySelector('#buy').click()", '{"clicked":true}']) {
-            assert(blob.includes(piece), `摘要器输入缺少工具字段：${piece}`);
-        }
-        assert(blob.includes('Call arguments') && blob.includes('Script') && blob.includes('Return value'),
-            '工具消息应带意图、调用参数、脚本与返回值');
+        const digest = h.chats[h.chats.length - 1];
+        const call = digest.find((m) => m.role === 'assistant' && m.tool_calls?.length);
+        assert(call, '摘要器上下文必须有带 tool_calls 的 assistant 消息');
+        assert(call.content === '点击购买按钮', `调用意图应在 assistant.content，实际：${call.content}`);
+        const toolCall = call.tool_calls.find((c) => c.id === 'call_8');
+        assert(toolCall && toolCall.name === 'js', 'tool_calls 应还原调用 id 与工具名');
+        assert(toolCall.arguments.includes("document.querySelector('#buy').click()"),
+            `调用参数应原样放在 tool_calls.arguments，实际：${toolCall.arguments}`);
+        const result = digest.find((m) => m.role === 'tool' && m.tool_call_id === 'call_8');
+        assert(result, '摘要器上下文必须有按 tool_call_id 配对的 tool 消息');
+        assert(result.content.includes('[result of tool js]') && result.content.includes('{"clicked":true}'),
+            `tool 消息应带观察前缀与返回值，实际：${result.content}`);
+        assert(!digest.some((m) => m.content.includes('Call arguments') || m.content.includes('Return value')),
+            '摘要器输入不应再使用旧版文本信封标签');
+    });
+
+    /**
+     * notice 是用户侧记录，摘要器看不到；模型可见的系统提示词与上下文也全英文。
+     * 一旦把中文 notice 塞进 digest，或把旧中文前缀带回系统提示词，这条就会红。
+     */
+    await check('摘要器上下文与系统提示词不含 notice 及中文界面文案', async () => {
+        const h = await buildAgentHarness({ compactReply: 'English summary' });
+        await h.setMessages([
+            msg({ id: 'u0', role: 'user', content: 'question', at: 0 }),
+            msg({ id: 'n0', role: 'notice', content: '（模型本轮没有返回内容，已停止。）', at: 1 }),
+            msg({ id: 'a0', role: 'assistant', content: 'answer', at: 2 }),
+        ]);
+
+        const record = await h.state().actions.compact();
+        assert(record, '应能压出摘要');
+        const digestAt = h.chatCalls().findIndex((c) => c.system.includes('context compactor'));
+        assert(digestAt >= 0, '应发起过摘要调用');
+        const digest = h.chats[digestAt];
+        assert(!JSON.stringify(digest).includes('已停止'), 'notice 不得进摘要器上下文');
+        assert(!/[\u4e00-\u9fff]/.test(JSON.stringify(digest)), '摘要器上下文必须全英文');
+        assert(!/[\u4e00-\u9fff]/.test(h.chatCalls()[digestAt].system), '系统提示词必须全英文');
+        assert(!/[\u4e00-\u9fff]/.test(PROMPT.SYSTEM_PROMPT), '主循环系统提示词必须全英文');
+        assert(!/[\u4e00-\u9fff]/.test(COMPACT_PREFIX), '摘要前缀必须全英文');
+        assert(digest.every((m) => ['user', 'assistant', 'tool'].includes(m.role)),
+            '摘要器只应看到 user / assistant / tool');
     });
 
     /** 清空之后两个判据都要回落，不能残留 */
@@ -4958,8 +4997,7 @@ const run = async () => {
                 ok: false, result: '{"error":"denied"}', at: base + 3000,
             },
             {
-                id: 'n1', role: 'assistant', content: '（模型本轮没有返回内容，已停止。）',
-                notice: true, at: base + 4000,
+                id: 'n1', role: 'notice', content: '（模型本轮没有返回内容，已停止。）', at: base + 4000,
             },
             {
                 id: 'c1', role: 'assistant', content: '摘要正文', at: base + 5000,
@@ -4983,7 +5021,6 @@ const run = async () => {
             if (expected.ok === false) eq(actual.ok, false, `第 ${i + 1} 条 ok`);
             if (expected.script) eq(actual.script, expected.script, `第 ${i + 1} 条 script`);
             if (expected.result !== undefined) eq(actual.result, expected.result, `第 ${i + 1} 条 result`);
-            if (expected.notice) eq(actual.notice, true, `第 ${i + 1} 条 notice`);
             if (expected.compaction) {
                 assert(actual.compaction, '压缩分界线必须保留');
                 eq(actual.compaction.summary, expected.compaction.summary, '压缩摘要');

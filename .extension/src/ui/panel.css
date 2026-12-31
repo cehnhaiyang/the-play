@@ -1,0 +1,63 @@
+/*
+ * Agent 面板页的样式。
+ *
+ * ## 为什么底色是透明的
+ *
+ * 面板页由内容脚本以 iframe 浮在当前页面之上，页面本身不动。画布必须透明，
+ * 面板外壳的 rgba 底色（见 panel-kit.tsx 的 panelAlpha）才能透出底下的页面；
+ * 写死 #fff 会让「面板背景」不透明度变成摆设。
+ *
+ * ## 与主界面那份分开的原因
+ *
+ * 主界面（index.css）的 body 有一层深色径向渐变底色，那是给 1280×800 的
+ * 正常窗口用的。两份 CSS 各自只被打进自己那个页面。
+ */
+@import "tailwindcss";
+
+@layer base {
+    :root {
+        color-scheme: light;
+    }
+
+    html,
+    body,
+    #root {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        /* 透明画布：透出浮层底下的页面 */
+        background: transparent;
+        overflow: hidden;
+    }
+
+    body {
+        font-family:
+            "Segoe UI",
+            "PingFang SC",
+            "Microsoft YaHei",
+            sans-serif;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+}
+
+/*
+ * 隐藏滚动条。
+ *
+ * 与 index.css 里的同名类**是两份**，因为两个页面的 CSS 是各自独立的产物
+ * （只经 panel-kit.tsx 引这一份）—— 从主界面 import 会把
+ * 整个主界面的样式拖进面板页。
+ *
+ * 用在标签栏上：几十个标签页横向滚动时，一条 6px 的滚动条会一直挂在
+ * 那一行下面，看起来像分隔线，而它是可以拖的。
+ */
+.scrollbar-hide::-webkit-scrollbar {
+    display: none;
+}
+
+.scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}

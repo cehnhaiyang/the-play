@@ -679,24 +679,21 @@ export interface SandboxResult {
  */
 export interface AgentMessage {
     id: string;
-    role: 'user' | 'assistant' | 'tool';
+    role: 'user' | 'assistant' | 'tool' | 'notice';
     /**
      * 正文。
      *
-     * 助手轮次是它说的话（或界面补的提示，见 notice）；工具消息是这一步做了什么
-     * —— 模型发起的调用写 intent（一批里的几条共用同一个 intent）。
+     * 助手轮次是它说的话；工具消息是这一步做了什么——模型发起的调用写 intent
+     * （一批里的几条共用同一个 intent）；notice 轮次是界面补的中文提示。
      */
     content: string;
     /**
-     * 界面自己生成的提示，**不是模型说的话**。
+     * 只给用户看的界面提示，**不进入模型上下文**。
      *
-     * 四种结束方式都要给用户一个交代，于是这里补一条 assistant 消息：中断、
-     * 空回复、连续协议错误放弃、轮内上下文超限。但它进不了模型上下文：重建历史时
-     * 若原样当作模型的输出回放，模型会读到一句自己从未写过的"（模型本轮没有
-     * 返回内容…）"，进而把界面文案当成自己的承诺。重建时按系统提示写回
-     * （见 buildTranscript）。
+     * 中断、空回复、连续协议错误放弃、截断等结束方式都要给用户一个交代，于是
+     * 落一条 `role: 'notice'` 的记录。它与模型协议无关：buildTranscript 直接跳过，
+     * 不转换成任何 role、也不拼接任何前缀——否则模型会读到一句自己从未写过的台词。
      */
-    notice?: boolean;
     /**
      * 这一轮的推理过程（推理模型才有，可空）。
      *
@@ -748,7 +745,7 @@ export interface AgentMessage {
      * 这条消息对应的那次模型调用的 token 用量。
      *
      * 落在消息上而不是只维护一个累计值：删除一条或回退一轮之后，累计值必须能
-     * 重算（见 AgentUsage）。界面自己补的提示（notice）没有用量 —— 它不是
+     * 重算（见 AgentUsage）。界面自己补的提示（role: 'notice'）没有用量 —— 它不是
      * 模型说的话，也就没有对应的调用。
      */
     usage?: AiUsage;

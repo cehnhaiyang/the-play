@@ -1,0 +1,10 @@
+const fs = require('fs');
+const P = 'D:/the-play/sandbox/gemini/gemini-relay-extension/page.js';
+let src = fs.readFileSync(P, 'utf8');
+const from = "        // 导出当前会话(整条会话 → md + jpg 的 zip)。只读 DOM, 不触发任何生成。";
+const to = "        // 导出当前会话(整条会话 → md + jpg 图片)。只读 DOM, 不触发任何生成; 落盘由 relay 做。";
+const n = src.split(from).length - 1;
+if (n !== 1) throw new Error('期望 1 处, 实际 ' + n);
+src = src.split(from).join(to);
+fs.writeFileSync(P, src, 'utf8');
+console.log('ok, bytes=' + fs.statSync(P).size);

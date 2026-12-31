@@ -78,11 +78,11 @@ const reasoningBlock = (reasoning: string): string =>
 const sectionHeading = (message: AgentMessage, index: number): string => {
     const clock = formatClock(message.at);
     if (message.role === 'user') return `${index}. 用户 · ${clock}`;
+    if (message.role === 'notice') return `${index}. 界面提示 · ${clock}`;
     // 压缩分界线既不是模型的发言也不是用户的提问。写成「助手」会让读到这份
     // 导出件的人（以及把它喂给别的模型的用户）以为那是模型说过的话
     if (message.compaction) return `${index}. 上下文压缩 · ${clock}`;
-    // 界面自己补的提示不是模型说的话，标题里就得区分开
-    if (message.role === 'assistant') return `${index}. 助手${message.notice ? '（界面提示）' : ''} · ${clock}`;
+    if (message.role === 'assistant') return `${index}. 助手 · ${clock}`;
     const label = message.label || message.tool || '未知工具';
     return `${index}. 工具 ${label}${message.ok === false ? '（失败）' : ''} · ${clock}`;
 };
@@ -124,7 +124,7 @@ const sectionBody = (message: AgentMessage, includeReasoning: boolean): string[]
     }
 
     const body: string[] = [...reasoning];
-    if (text) body.push(message.notice ? blockquote(text) : text);
+    if (text) body.push(message.role === 'notice' ? blockquote(text) : text);
     const cost = usageLine(message.usage);
     if (cost) body.push(`> ${cost}`);
     return body;
@@ -210,9 +210,7 @@ export const exportAgentSession = (messages: AgentMessage[], options: AgentExpor
 const EXPORT_HEADER = '# Agent 会话导出';
 
 interface SectionHead {
-    kind: 'user' | 'assistant' | 'tool' | 'compaction';
-    /** 助手消息是否带「（界面提示）」标记 */
-    notice: boolean;
+    kind: 'user' | 'assistant' | 'notice' | 'tool' | 'compaction';
     /** 工具名（heading 上那段，不含「（失败）」） */
     label: string;
     ok: boolean;
@@ -237,19 +235,19 @@ const clockSeconds = (h: string, m: string, s: string): number =>
 const parseSectionHeading = (line: string, expected: number): SectionHead | null => {
     let m = /^## (\d+)\. 上下文压缩 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
     if (m && Number(m[1]) === expected) {
-        return { kind: 'compaction', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+        return { kind: 'compaction', label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
     }
     m = /^## (\d+)\. 用户 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
     if (m && Number(m[1]) === expected) {
-        return { kind: 'user', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+        return { kind: 'user', label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
     }
-    m = /^## (\d+)\. 助手（界面提示） · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
+    m = /^## (\d+)\. 界面提示 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
     if (m && Number(m[1]) === expected) {
-        return { kind: 'assistant', notice: true, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+        return { kind: 'notice', label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
     }
     m = /^## (\d+)\. 助手 · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
     if (m && Number(m[1]) === expected) {
-        return { kind: 'assistant', notice: false, label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
+        return { kind: 'assistant', label: '', ok: true, clockSec: clockSeconds(m[2], m[3], m[4]) };
     }
     m = /^## (\d+)\. 工具 (.+) · (\d{2}):(\d{2}):(\d{2})$/.exec(line);
     if (m && Number(m[1]) === expected) {
@@ -257,7 +255,6 @@ const parseSectionHeading = (line: string, expected: number): SectionHead | null
         const failed = rawLabel.endsWith('（失败）');
         return {
             kind: 'tool',
-            notice: false,
             label: failed ? rawLabel.slice(0, -'（失败）'.length) : rawLabel,
             ok: !failed,
             clockSec: clockSeconds(m[3], m[4], m[5]),
@@ -460,7 +457,7 @@ export const parseAgentSessionMarkdown = (markdown: string): AgentMessage[] | nu
 
         const noUsage = takeUsage(body);
         const withReasoning = takeLeadingReasoning(noUsage.body);
-        const content = section.notice
+        const content = section.kind === 'notice'
             ? unquote(trimBlankLines(withReasoning.body))
             : trimBlankLines(withReasoning.body);
         const message: AgentMessage = {
@@ -469,7 +466,6 @@ export const parseAgentSessionMarkdown = (markdown: string): AgentMessage[] | nu
             content,
             at,
         };
-        if (section.notice) message.notice = true;
         if (withReasoning.reasoning) message.reasoning = withReasoning.reasoning;
         if (noUsage.usage) message.usage = noUsage.usage;
         messages.push(message);

@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "bAgent",
+  "version": "1.0.0",
+  "description": "独立的浏览器 Agent 插件：页面内浮层会话、服务商配置与本机沙箱。",
+  "minimum_chrome_version": "116",
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "打开 Agent 面板"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "webNavigation",
+    "cookies",
+    "scripting",
+    "debugger",
+    "offscreen",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvA0Eicw2kcJm9liMPuEYEMbZFYSM5WyWlgbDfh6V8c/P3DyX6iioY1DQjzNt7xMQkpDsJC0fORF6CYTv2r78dyLaPmx0WqEfu2bQp4tBTi+QoQBP9g7W3itJmyT8ZKbNQJw3k3YxPa7c5w5VZx3tqu0tL1j+pE7sitALQi5h1UvpD9sBy3yUh7WCZoGNC8BcHJ8zhuWBkMaO0KZvne2hnou/3cIhx/cvnwV1m89nVr3x4bM54NXxFLthjioq0RGwYRQ93yGOWGevhzjJ1KOGNmEN2Gn14MdchVe+6lz1albcStreBr1aO2dHRNJ4g/4/Nc6X8c4StQRlzlybRlMloQIDAQAB"
+}

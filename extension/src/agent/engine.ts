@@ -868,10 +868,9 @@ export class AgentEngine {
                         // 否则这一轮的思考同样会随气泡消失。
                         this.appendMessage({
                             id: generateId(),
-                            role: 'assistant',
-                            content: '(This round was interrupted; the model produced only reasoning.)',
+                            role: 'notice',
+                            content: '（本轮已停止；模型只产出了推理，没有正文。）',
                             reasoning: keepReasoning(liveReasoning),
-                            notice: true,
                             at: Date.now(),
                         });
                     }
@@ -916,12 +915,11 @@ export class AgentEngine {
                 if (truncated) {
                     this.appendMessage({
                         id: generateId(),
-                        role: 'assistant',
+                        role: 'notice',
                         content: runnable.length > 0
                             ? '（本轮回复撞上输出长度上限被截断；已完整写出的调用照常执行）'
                             : '（本轮回复撞上输出长度上限被截断，已要求模型拆小重做）',
                         reasoning: keepReasoning(liveReasoning),
-                        notice: true,
                         ...(stepUsage ? { usage: stepUsage } : {}),
                         at: Date.now(),
                     });
@@ -965,10 +963,8 @@ export class AgentEngine {
                      */
                     this.appendMessage({
                         id: generateId(),
-                        role: 'assistant',
-                        content: '(The model returned no content this round, so the run stopped. '
-                            + 'Send it again or rephrase.)',
-                        notice: true,
+                        role: 'notice',
+                        content: '（模型本轮没有返回内容，已停止。请重试或换一种说法。）',
                         at: Date.now(),
                     });
                     break;
@@ -1198,12 +1194,10 @@ export class AgentEngine {
                 if (protocolErrors >= MAX_PROTOCOL_ERRORS) {
                     this.appendMessage({
                         id: generateId(),
-                        role: 'assistant',
-                        content: `Stopped after ${MAX_PROTOCOL_ERRORS} consecutive calls that could not be executed. `
-                            + 'Tool-call arguments are produced by the protocol layer and should not break, '
-                            + 'so the current model service is not enforcing constrained decoding. '
-                            + 'Switch to another model, or send the request again.',
-                        notice: true,
+                        role: 'notice',
+                        content: `已连续 ${MAX_PROTOCOL_ERRORS} 次调用参数无法解析，本轮停止。`
+                            + '工具调用参数由协议层生成，本不该出错；当前模型服务没有做约束解码，'
+                            + '请换一个模型或重新发送。',
                         at: Date.now(),
                     });
                     break;
@@ -1335,12 +1329,15 @@ export class AgentEngine {
         const dropped = live.slice(0, dropCount);
 
         /*
-         * 刻意不叫 transcript：那是 send() 里"发给模型的本轮上下文"的名字，
-         * 而这份是**送进摘要器的历史原文**，两者的生命周期与用途都不同。
+         * 摘要器的输入与主循环上下文共用 buildTranscript：工具调用还原成
+         * assistant.tool_calls + role:'tool'（带 tool_call_id），协议错误与截断观察
+         * 走同一套信封；给用户看的 notice 记录被直接跳过。保留这一条单一真相，
+         * 摘要器才能按 role 区分用户指令与工具证据，而不是靠文本标签去猜。
          */
+        const transcript = buildTranscript(live);
         const digest = priorSummary
-            ? [{ role: 'user' as const, content: `${COMPACT_PREFIX}\n${priorSummary}` }, ...live.map(toChatMessage)]
-            : live.map(toChatMessage);
+            ? [{ role: 'user' as const, content: `${COMPACT_PREFIX}\n${priorSummary}` }, ...transcript]
+            : transcript;
 
         this.compacting = true;
         this.error = '';
@@ -1476,9 +1473,10 @@ export class AgentEngine {
  * 正文就是它写下的那半句，看起来完全正常。不说清这件事，它下一步只会照着
  * 半句话继续往下想，而真正该做的是把这一步拆小。
  */
-const TRUNCATED_OBSERVATION = '[系统提示] 你上一条回复撞上了输出长度上限，被截断在半路。'
-    + '这不是你的表达问题，是这一步的内容太长。把这一步拆小：'
-    + 'args 里只放必需的那部分，能分两次做的就分两次，尤其不要把整份脚本或整篇文档塞进一次调用。';
+const TRUNCATED_OBSERVATION = '[system notice] Your previous reply hit the output length limit and was cut off '
+    + 'in the middle. This is not a problem with your phrasing — the step was too long. Split it into smaller '
+    + 'steps: put only the required fields in args, do in two calls what can be split, and above all do not '
+    + 'paste a whole script or document into one call.';
 
 /**
  * 一条新会话的元信息。
@@ -1566,31 +1564,4 @@ const isStoredMessage = (value: unknown): value is AgentMessage => {
         if (!c || typeof c !== 'object' || typeof c.summary !== 'string') return false;
     }
     return true;
-};
-
-/* -------------------------------------------------------------------------- */
-/* 局部工具                                                                    */
-/* -------------------------------------------------------------------------- */
-
-/**
- * 一条展示记录 → 发给摘要器的消息。
- *
- * 摘要器要读的是**完整上下文**，所以这里不能只挑返回值：工具消息的意图、调用参数、
- * 脚本、成败和返回值全都要进去。原先只给 label + result，摘要器看不到"改了什么"，
- * 而压缩后原文不再逐条回放，丢掉的字段没有第二次机会补回来。
- *
- * 推理与用量不属于发给模型的上下文（buildTranscript 同样不发送、不重放它们），
- * 因此不在这里重复；provider 侧上下文里没有的东西，也不该由摘要器当成事实来源。
- */
-const toChatMessage = (message: AgentMessage): { role: 'user' | 'assistant'; content: string } => {
-    if (message.role === 'user') return { role: 'user', content: message.content };
-    if (message.role === 'assistant') return { role: 'assistant', content: message.content };
-    const label = message.label || message.tool || 'tool';
-    const parts = [`[tool ${label}]`];
-    if (message.content) parts.push(`Intent:\n${message.content}`);
-    if (message.callArgs) parts.push(`Call arguments:\n${message.callArgs}`);
-    if (message.script) parts.push(`Script:\n${message.script}`);
-    if (message.ok !== undefined) parts.push(`Outcome: ${message.ok ? 'succeeded' : 'failed'}`);
-    parts.push(`Return value:\n${message.result || '(empty)'}`);
-    return { role: 'user', content: parts.join('\n\n') };
 };

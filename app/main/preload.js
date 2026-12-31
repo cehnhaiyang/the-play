@@ -42,9 +42,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         pick: () => ipcRenderer.invoke('spg-pick'),
     },
     // --- Tamper API ---
-    getCookies: (url) => ipcRenderer.invoke('get-cookies', url),
-    setCookie: (details) => ipcRenderer.invoke('set-cookie', details),
-    removeCookie: (url, name) => ipcRenderer.invoke('remove-cookie', url, name),
     // --- 画廊（多站点：ACG 漫画 / E-Hentai 等）---
     //
     // 站点差异全在主进程的 gallery 里，渲染层只传 site 字段。

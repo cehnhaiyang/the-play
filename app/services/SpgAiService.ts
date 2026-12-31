@@ -10,8 +10,8 @@
  *
  * 于是形成依赖链：SPG 生成 → AudioService（5383 行 Web Audio 引擎）。
  *
- * 而 `AiService` 本身要被插件侧的 Agent 使用（它只要 `chat()`）。
- * 两者放在一个文件里，插件 bundle 就会把整个音频引擎拖进去 ——
+ * 而 `AiService` 本身是通用的补全与解析模块（它只要 `chat()`）。
+ * 两者放在一个文件里，任何只用 `AiService` 的 bundle 都会把整个音频引擎拖进去 ——
  * 更关键的是 `SPG_SYSTEM_PROMPT` 是**模块级模板字符串**，它在 import 时
  * 就求值 `presetList()` / `drumList()` / `chordList()`，
  * 所以连 tree-shaking 都救不了：只要 import 了 AiService，AudioService 必然被求值。

@@ -57,15 +57,15 @@ import {
  * `hidden` 藏，输入、滚动、已加载的列表原样保留）—— 拆成多个文件后，
  * 改一次这个策略要同时动好几处，漏一处就是"切个页搜索条件没了"。
  *
- * 资源嗅探与 Agent 已随自建浏览器外壳拆到浏览器插件（extension/）：
- * 它们的前提是"应用里有浏览器"，那个前提已经不存在了。
+ * 资源嗅探已随自建浏览器外壳拆到浏览器插件（extension/）：
+ * 它的前提是"应用里有浏览器"，那个前提已经不存在了。
  */
 
 /* ========================================================================== */
 /*                              常量与共享原子件                              */
 /* ========================================================================== */
 
-/** 悬浮球里剩下的面板。'sniff' / 'agent' / 'tamper' / 'torrent' 是历史落盘值，见 readStoredPanel */
+/** 悬浮球里剩下的面板。历史落盘值见 readStoredPanel */
 type FloatingPanelType = 'settings';
 
 const PANEL_MARGIN = 12;
@@ -862,7 +862,7 @@ const SettingsFloating: React.FC = () => {
                         2. <strong className="text-slate-300">密钥存在主进程</strong>
                         ：落盘在 userData/settings.json，不写入浏览器 localStorage。
                     </p>
-                    <p>3. Agent 与音频工作台的代码生成共用这份配置。</p>
+                    <p>3. AI 绘本与音频工作台的代码生成共用这份配置。</p>
                 </div>
             </section>
         </div>
@@ -899,13 +899,11 @@ export const Floating: React.FC = () => {
     /**
      * 读回上次停留的面板。
      *
-     * 存量用户落盘的可能是 'agent' / 'tamper' / 'sniff' / 'torrent'
-     * （那时它们还在悬浮球里）。这些键已不在 PANEL_META 里，
+     * 存量用户落盘的面板键可能已不在 PANEL_META 里，
      * 不映射的话打开就是空白页 —— 回落成 'settings'。
      */
     const readStoredPanel = useCallback((): FloatingPanelType => {
         const saved = loadJSON<string>('panel', 'settings');
-        if (saved === 'agent' || saved === 'tamper' || saved === 'sniff' || saved === 'torrent') return 'settings';
         const all = Object.keys(PANEL_META) as FloatingPanelType[];
         return all.includes(saved as FloatingPanelType) ? (saved as FloatingPanelType) : 'settings';
     }, []);

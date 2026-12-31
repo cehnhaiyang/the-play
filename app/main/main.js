@@ -8,7 +8,6 @@ const library = require('./library');
 const { getSettings, getPluginSettings, saveSocksProxy, saveHttpProxy, saveAiConfig, testAiConnection } = require('./settings');
 const bridge = require('./bridge');
 const orbs = require('./orbs');
-const sandbox = require('./sandbox');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -2519,30 +2518,6 @@ async function handleSpgPick(event) {
     }
 }
 
-/**
- * Agent 的本地沙箱。**实现与越界判据在 `./sandbox.js`**，这里只做两件事：
- * 定沙箱根、把它接到插件的请求分派上。
- *
- * 判据放在能独立 require 的模块里：main.js 依赖 electron，测试加载不动它，
- * 留在原地就只能对源码做字符串断言，而那证明不了"越界真会被拦"。
- *
- * ## 根用 app.getAppPath()
- *
- * 与 `handleSpgSave` 的 `.spg` 同一取法：开发时就是项目根（D:\the-play），
- * 因此沙箱里的产物是用户能直接在编辑器里看见的文件，而不是某个临时目录。
- * ⚠ 打包后 getAppPath() 落在只读的 app.asar 内，写入必然失败 —— 与 .spg 是
- * 同一个已知限制，不是这里新增的。
- *
- * ## 只开插件这一条口，不注册 ipcMain 通道
- *
- * 调用方是扩展的 Agent，落点在下面的 `bridge.setRequestHandler`。主进程每注册
- * 一个通道就是渲染层多一个可调用的口，而"读写沙箱里的文件"在渲染层没有任何
- * 调用方 —— 白开一个口等于把执行面摊给用不上的地方。
- * `test/bridge.test.js` 的 `BRIDGE_ONLY_APP_ENDPOINTS` 记下了这个例外并反查它
- * 确实有分派。
- */
-const sandboxRoot = () => path.join(app.getAppPath(), 'sandbox');
-
 function setupDownloadHandlers() {
     if (downloadHandlersReady) return;
     downloadHandlersReady = true;
@@ -3212,42 +3187,6 @@ function setupTorrentHandlers() {
     });
 }
 
-let tamperHandlersReady = false;
-function setupTamperHandlers(sess) {
-    if (!tamperHandlersReady) {
-        tamperHandlersReady = true;
-        ipcMain.handle('get-cookies', async (_event, url) => {
-            try {
-                return await sess.cookies.get({ url });
-            } catch (error) {
-                console.error('Failed to get cookies', error);
-                return [];
-            }
-        });
-
-        ipcMain.handle('set-cookie', async (_event, details) => {
-            try {
-                await sess.cookies.set(details);
-                return { success: true };
-            } catch (error) {
-                console.error('Failed to set cookie', error);
-                return { success: false, error: error.message };
-            }
-        });
-
-        ipcMain.handle('remove-cookie', async (_event, url, name) => {
-            try {
-                await sess.cookies.remove(url, name);
-                return { success: true };
-            } catch (error) {
-                console.error('Failed to remove cookie', error);
-                return { success: false, error: error.message };
-            }
-        });
-    }
-    // 注意：sess 绑定只做首次（多窗口共用默认 session 时 cookies 句柄等价），重复绑定会叠加监听
-}
-
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1280,
@@ -3385,7 +3324,6 @@ function createWindow() {
 
     applyRequestHeaderRules(mainWindow.webContents.session);
 
-    setupTamperHandlers(mainWindow.webContents.session);
     setupDownloadHandlers();
     setupGalleryHandlers();
     setupTorrentHandlers();
@@ -3543,10 +3481,8 @@ function setupSettingsHandlers() {
     /*
      * 插件经桥读设置。
      *
-     * 存在的理由写在 shared/meta/bridge.ts 的 `settings-get` 上：AI 配置被应用
-     * 的 AI 绘本与插件的 Agent **共用**，而所有者只能有一个（settings.json）。
-     * 插件侧的 Agent 每次调用模型都要拿这一份，否则它只能拿着自己那份内置默认值
-     * 去调 —— 用户在设置里换了模型也不会生效。
+     * 存在的理由写在 shared/meta/bridge.ts 的 `settings-get` 上：设置只有一个
+     * 所有者（settings.json），插件经桥读取而不另存一份。
      *
      * 与上面的 `settings-get` 是**同一个真值来源**（都走 getSettings），
      * 只是出口不同：一个给渲染层，一个给插件。这里不额外拼 applied /
@@ -3557,12 +3493,6 @@ function setupSettingsHandlers() {
         switch (method) {
             case 'settings-get':
                 return getPluginSettings();
-            /**
-             * Agent 的本地沙箱。**只有插件这一条口**，所以没有对应的
-             * ipcMain 通道（理由见上面 sandboxRoot 的文件头）。
-             */
-            case 'sandbox':
-                return sandbox.handle(params, sandboxRoot());
             default:
                 // 不认识的端点必须报错：静默回 undefined 会让插件侧拿到一个
                 // "成功了但什么都没有"的结果，症状是界面上一切正常、配置却始终是默认值
@@ -3584,7 +3514,7 @@ function setupSettingsHandlers() {
  *
  * ## 过桥是唯一通路
  *
- * 球不是 content script，没有 `chrome.runtime`。它要的嗅探结果与 Agent 状态
+ * 球不是 content script，没有 `chrome.runtime`。它要的嗅探结果
  * 全在插件里，而应用无法主动连插件（只有扩展能 `connectNative`），
  * 所以链路只能是：球 → 这里 → bridge.js → host.js → 插件 SW。
  * 这条路上每一跳都在别的文件里，这里只做转发。

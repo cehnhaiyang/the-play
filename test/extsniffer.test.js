@@ -526,19 +526,12 @@ const run = () => {
         // 取到函数结束：下一个顶层 `};` 收尾
         const body = src.slice(start, src.indexOf('\n};', start));
 
-        /*
-         * 与桥重叠的 kind —— 它们必须转发。
-         * 不在这张表里的（cookies-*、host-ensure）
-         * 是球独有、面板没有上下文的，允许直接实现。
-         */
+        /* 与桥重叠的 kind —— 它们必须转发。 */
         const mustForward = [
             'sniffer-set-enabled', 'sniffer-get-state', 'sniffer-clear',
             'sniffer-clear-tab', 'sniffer-tabs', 'sniffer-close-tab',
-            'sniffer-scan', 'sniffer-active-page',
-            'downloads-start', 'agent-snapshot', 'agent-action',
-            // 面板的「规则 / 请求头 / 存储 / JWT」四个页签走的就是这几条
-            'tamper-get', 'tamper-set', 'tamper-inject',
-            'page-storage-read', 'page-storage-write',
+            'sniffer-scan',
+            'downloads-start',
         ];
         for (const kind of mustForward) {
             assert(body.includes(`'${kind}'`), `dispatchBall 少了 ${kind} 这条分支`);
@@ -571,15 +564,15 @@ const run = () => {
      *  · 漏了 `dispatchBridge` 分支 —— 插件回"不认识的桥端点"；
      *  · 漏了 `dispatchBall` 转发 —— 球发出去的消息落到穷尽检查，抛"未知消息"。
      *
-     * 实测过一次：`tamper-set` 加进了归属表与 `dispatchBridge`，却忘了
-     * `BallRequest` 与转发。球上的规则页点"保存"直接报"未知消息"，
+     * 实测过一次：新端点加进了归属表与 `dispatchBridge`，却忘了
+     * `BallRequest` 与转发。球上点保存直接报"未知消息"，
      * 而插件侧的单测全绿 —— 因为那些测的是 `dispatchBridge`，球根本不走它。
      *
      * ## 为什么判据取自**球的调用点**而不是归属表
      *
      * `BRIDGE_ENDPOINTS` 里 `route: 'extension'` 的条目并非都由插件的
      * `dispatchBridge` 实现 —— 迁移期还有一批（get-cookies、acgmho-* 等）
-     * 仍由应用侧的 handler 直接服务，那条名单在 `bridge.test.js` 里。
+     * 由应用侧的 handler 直接服务，那条名单在 `bridge.test.js` 里。
      * 拿归属表当判据会把那批全部误报。
      *
      * 真正要守的是"球调的每一个端点，插件都认识"。所以这里扫的是
@@ -596,7 +589,7 @@ const run = () => {
         /*
          * **必须先剥掉注释再匹配。**
          *
-         * 变异测试实测过：把 `case 'tamper-set'` 整段用块注释注掉之后，
+         * 变异测试实测过：把某个 `case` 整段用块注释注掉之后，
          * 断言**照样绿** —— 因为那个字面量还在注释里。判据是"有没有这条分支"，
          * 而注释掉的分支不是分支。这是源码文本断言最容易骗过自己的地方。
          */
@@ -608,7 +601,7 @@ const run = () => {
         for (const file of fs.readdirSync(orbDir)) {
             if (!/\.tsx?$/.test(file)) continue;
             const src = fs.readFileSync(path.join(orbDir, file), 'utf8');
-            // bridge('endpoint') / bridge<T>('endpoint') / agentAction 走的是 agent-action
+            // bridge('endpoint') / bridge<T>('endpoint')
             for (const m of src.matchAll(/\bbridge(?:<[^>]*>)?\(\s*'([\w-]+)'/g)) called.add(m[1]);
         }
         assert(called.size >= 8, `球的桥调用太少（${called.size}），正则可能失配了`);
@@ -624,14 +617,11 @@ const run = () => {
             path.join(ROOT, 'extension', 'src', 'shared', 'protocol.ts'), 'utf8');
         const start = protocolSrc.indexOf('export type BallRequest');
         assert(start > 0, '找不到 BallRequest');
-        // 取到这一段结束：下一节的分隔注释
-        const end = protocolSrc.indexOf('/* 2. service worker ↔ offscreen 宿主文档', start);
-        assert(end > start, '找不到 BallRequest 之后的分节注释，无法界定它的范围');
-        const block = protocolSrc.slice(start, end);
+        const block = protocolSrc.slice(start);
 
         // kind 都是字符串字面量，抓 `kind: '...'`
         const kinds = [...block.matchAll(/kind: '([\w-]+)'/g)].map((m) => m[1]);
-        assert(kinds.length > 10, `BallRequest 的 kind 太少（${kinds.length}），正则可能失配了`);
+        assert(kinds.length >= 8, `BallRequest 的 kind 太少（${kinds.length}），正则可能失配了`);
 
         const swSrc = fs.readFileSync(
             path.join(ROOT, 'extension', 'src', 'background', 'service-worker.ts'), 'utf8');
@@ -859,7 +849,6 @@ const run = () => {
         // 求值成功还不够：核心导出必须真的可用，否则"没崩"可能只是空模块
         assert(typeof core.getMediaType === 'function', '沙箱里拿不到 getMediaType');
         assert(typeof core.MEDIA_EXTENSIONS === 'object', '沙箱里拿不到 MEDIA_EXTENSIONS');
-        assert(typeof core.buildCookieKeys === 'function', '沙箱里拿不到 buildCookieKeys');
         eq(core.getMediaType('https://a.com/x.m3u8', undefined, 'https://a.com/x.m3u8'), 'stream',
             '无 DOM 沙箱里 getMediaType 结论不对');
     });

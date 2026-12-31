@@ -38,7 +38,6 @@ const main = async () => {
 
     const targets = [
         { name: 'sniff', url: 'sniff.html' },
-        { name: 'agent', url: 'agent.html' },
     ];
 
     for (const { name, url } of targets) {

@@ -56,7 +56,6 @@ export default defineConfig({
         moduleSideEffects: (id) => !id.includes('jszip'),
       },
       input: {
-        offscreen: `${here}src/offscreen.html`,
         'service-worker': `${here}src/background/service-worker.ts`,
       },
       output: {

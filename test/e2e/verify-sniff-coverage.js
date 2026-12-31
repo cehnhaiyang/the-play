@@ -140,11 +140,10 @@ const main = async () => {
         /*
          * 用扩展自己的页面发消息。
          *
-         * SW **收不到自己发的 `chrome.runtime.sendMessage`** —— 所以不能直接在
-         * SW 的上下文里发。offscreen.html 是现成的扩展页，它的 onMessage 只认
-         * `target: 'host'`，会把 `target: 'sw'` 这条放行给 SW。
+         * SW **收不到自己发的 `chrome.runtime.sendMessage`** —— 所以需要一个
+         * 扩展自己的页面来发；bus.html 是专供这个用途的空扩展页。
          */
-        const bus = await browser.newTab(`chrome-extension://${extensionId}/offscreen.html`);
+        const bus = await browser.newTab(`chrome-extension://${extensionId}/bus.html`);
         const bs = await Session.connect(bus.webSocketDebuggerUrl);
         await bs.send('Runtime.enable');
         await sleep(500);
@@ -203,7 +202,7 @@ const main = async () => {
          * 用户看到的就是一个空列表，然后合理地认为"嗅探没实现"。
          *
          * ⚠️ 这里**故意不激活被测页**。开关走的是"扫全部标签页"，而上面那条
-         * offscreen 总线页正是活动的那个 —— 如果扫描的作用域退回"当前活动的
+         * bus.html 总线页正是活动的那个 —— 如果扫描的作用域退回"当前活动的
          * 标签页"，这次扫描就只会扫到扩展页自己，下面那条断言会红。
          * 也就是说这条断言同时钉住了"作用域是全部标签页"。
          */

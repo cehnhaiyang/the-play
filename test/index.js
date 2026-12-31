@@ -55,9 +55,6 @@ const main = async () => {
   console.log('\n=== 主进程静态自检 ===');
   const mainStaticOk = require('./mainstatic.test.js').run();
 
-  console.log('\n=== Agent 工具派发 ===');
-  const agentToolsOk = await require('./agenttools.test.js').run();
-
   console.log('\n=== 桥契约 ===');
   const bridgeOk = require('./bridge.test.js').run();
 
@@ -66,9 +63,6 @@ const main = async () => {
 
   console.log('\n=== 插件嗅探分类 ===');
   const extSnifferOk = require('./extsniffer.test.js').run();
-
-  console.log('\n=== 插件模型配置 ===');
-  const extModelOk = await require('./extmodel.test.js').runAsync();
 
   console.log('\n=== 插件产物自检 ===');
   const manifestOk = require('./manifest.test.js').run();
@@ -104,8 +98,8 @@ const main = async () => {
   const localPlaybackOk = require('./localplayback.test.js').run();
 
   if (!engineOk || !compatOk || !aibookOk || !aiproviderOk || !aiwireOk || !searchSyncOk || !searchAsyncOk
-    || !mainStaticOk || !agentToolsOk
-    || !bridgeOk || !bridgeAppOk || !extSnifferOk || !extModelOk || !manifestOk || !scriptsOk
+    || !mainStaticOk
+    || !bridgeOk || !bridgeAppOk || !extSnifferOk || !manifestOk || !scriptsOk
     || !ehentaiOk || !resourceUnitOk || !saveOutcomeOk || !ffmpegDiagOk || !ffmpegProxyOk || !hlsSignOk || !sidebarOk || !libraryOk || !localPlaybackOk) {
     process.exitCode = 1;
     console.log('\n存在失败用例。');

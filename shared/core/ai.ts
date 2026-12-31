@@ -163,7 +163,7 @@ const normalizeConfig = (input: Partial<AiConfig> | null | undefined): AiConfig 
  *
  * **配置只有一个所有者：应用主进程的 settings.json。** 这里刻意不留任何
  * "读不到就用一份本地副本 / 内置默认值"的回落 —— 那正是"设置里改了模型、
- * Agent 仍旧用旧模型"的成因：插件宿主（offscreen 文档）既没有 electronAPI，
+ * 调用方仍旧用旧模型"的成因：插件宿主（offscreen 文档）既没有 electronAPI，
  * 也从来没有人往扩展的 localStorage 写过这份配置，两级回落依次命中，
  * 于是每一次调用都拿着内置常量去调模型，且全程不报错。
  *
@@ -280,7 +280,7 @@ const extractErrorMessage = (status: number, body: string): string => {
  *
  * 只在服务端不回 usage 时用（流式默认不带、部分本地代理不带）。
  *
- * 按**字符类别**分别计数而不是 `字符数 / 4`：Agent 的上下文里中文、代码、
+ * 按**字符类别**分别计数而不是 `字符数 / 4`：对话上下文里中文、代码、
  * JSON 各占相当比例，而三者的 token/字符比差了近 10 倍 —— 一刀切会在
  * 中文占比高的会话里低估一半以上，而"要不要压缩"正是拿这个数判断的。
  *
@@ -325,9 +325,7 @@ export const estimateTokens = (text: string): number => {
  * 一条消息的 token 数（多模态消息只算文本块；图片按固定额度估）。
  *
  * **必须把 `tool_calls` 的参数算进来。** 它们和正文一样要随每次请求重发，
- * 而 Agent 的脚本源码正是装在那里面的 —— 漏算时"每步写一个大脚本"这条路
- * 永远量不到：实测连发 3 步 90 万字符的脚本，实际发出 180 万 token，
- * 引擎自报仍是 1707，直到服务商报错才发现。
+ * 漏算时带大段参数的调用会严重低估上下文占用，直到服务商报错才发现。
  */
 const messageTokens = (message: AiChatMessage): number => {
     let total = 0;
@@ -532,8 +530,7 @@ const toWireTool = (tool: AiToolSpec): Record<string, unknown> => ({
  *
  * 漏了这一层的代价不是报错，是**静默的空回复**：实测本地 agent2api 对扁平的
  * tool_calls 回 `HTTP 200` + 一个字节都没有的流（非流式则回 `content:""`、
- * `usage:null`）。于是引擎读到"没有正文、也没有调用"，把这一步判成模型无输出
- * 而收尾 —— 用户看到的是"Agent 干了一步就停了，什么都没说"。
+ * `usage:null`）。于是调用方读到"没有正文、也没有调用"，把这一步判成无输出。
  *
  * 只有回放历史时才带 tool_calls，所以第一轮永远正常，从第二步开始坏。
  */

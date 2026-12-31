@@ -106,59 +106,10 @@ export const BRIDGE_ENDPOINTS = {
         reason: '页内扫描要 chrome.scripting 把代码送进目标标签页，应用没有这个能力；'
             + '扫描结果也直接进插件的列表，不过桥。',
     },
-    'sniffer-active-page': {
-        route: 'extension',
-        reason: '"当前是哪个标签页"是浏览器的事实，只有 chrome.tabs 知道。'
-            + '嗅探已不用它（作用域是全部标签页），Agent 球的规则/请求头/存储/JWT '
-            + '四个页签用它显示"这些操作作用于哪个页面"。',
-    },
-    'tamper-get': {
-        route: 'extension',
-        reason: '规则的唯一权威是插件的 chrome.storage.local，且注入靠 chrome.scripting。'
-            + '应用侧再存一份就会出现"面板里改了、页面里没生效"。',
-    },
-    'tamper-set': {
-        route: 'extension',
-        reason: '同 tamper-get。写入后要立刻注入目标标签页，那是 chrome.scripting 的能力。',
-    },
-    'tamper-inject': {
-        route: 'extension',
-        reason: '注入是 chrome.scripting 的原生动作，应用没有这个能力。',
-    },
-    'page-storage-read': {
-        route: 'extension',
-        reason: '读的是浏览器当前会话的真实值（含 HttpOnly cookie）——'
-            + '应用侧读到的只是启动时那份快照，而"改完即时生效"要求读到活的。',
-    },
-    'page-storage-write': {
-        route: 'extension',
-        reason: '同 page-storage-read。写回后浏览器立即生效，不需要应用通知会话刷新。',
-    },
     'downloads-start': {
         route: 'extension',
         reason: 'chrome.downloads 是浏览器的下载管理器，进度与断点都由它持有；'
             + '应用侧的下载列表已随自建外壳一起删掉。',
-    },
-    'agent-snapshot': {
-        route: 'extension',
-        reason: 'Agent 引擎（多条会话的历史、主循环、工具派发）跑在插件里，'
-            + '快照的唯一权威在那边 —— 应用侧不存会话，连"当前是哪一条"也在快照里。',
-    },
-    'agent-action': {
-        route: 'extension',
-        reason: '同 agent-snapshot：动作直接改引擎状态，在应用侧再存一份就会有两套真值。',
-    },
-    'get-cookies': {
-        route: 'extension',
-        reason: 'chrome.cookies 直接读，且拿到的是**活的**会话值；应用侧读的是启动时的快照。',
-    },
-    'set-cookie': {
-        route: 'extension',
-        reason: '同上。写回后浏览器立即生效，不需要应用通知会话刷新。',
-    },
-    'remove-cookie': {
-        route: 'extension',
-        reason: 'chrome.cookies.remove 原生能力；应用侧删 cookie 还要处理"删的是快照还是会话"的歧义。',
     },
     'browser-downloads': {
         route: 'extension',
@@ -295,12 +246,6 @@ export const BRIDGE_ENDPOINTS = {
         route: 'app',
         reason: '把 .torrent 落到磁盘需要文件系统权限；白名单防 SSRF 也在应用侧。',
     },
-    'sandbox': {
-        route: 'app',
-        reason: 'Agent 的本地沙箱：读写与改文件要 fs，只有主进程能做；'
-            + '而"路径必须落在项目根的 sandbox 目录内"这条边界必须由执行者自己守 —— '
-            + '放进插件就等于由发起方自行声明它没有越界。',
-    },
     'acgmho-start-download': {
         route: 'app',
         reason: '批量落盘：任意路径写入 + 并发控制 + 断点续传状态，都是 Node 侧能力。',
@@ -345,12 +290,11 @@ export const BRIDGE_ENDPOINTS = {
     },
     'settings-get': {
         route: 'app',
-        reason: '设置必须**只有一个所有者**。AI 配置同时被应用的 AI 绘本与插件的 Agent 使用，'
-            + '两边各存一份必然漂移，所以权威留在应用侧，插件代理读取。',
+        reason: '设置必须**只有一个所有者**，权威留在应用侧，插件代理读取。',
     },
     'settings-set-ai-config': {
         route: 'app',
-        reason: '设置的唯一写入点：AI 配置被应用的 AI 绘本与插件的 Agent 共用，两边各存一份必然漂移。',
+        reason: '设置的唯一写入点：应用侧持有 AI 配置，插件经桥读取而不另存一份。',
     },
     'settings-test-ai-config': {
         route: 'app',

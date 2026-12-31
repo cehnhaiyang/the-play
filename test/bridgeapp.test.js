@@ -144,7 +144,7 @@ const runAsync = async () => {
             eq(reply.id, 'req-1', '回包必须带上原请求的 id —— 不带的话插件无从把应答对回请求');
             eq(reply.ok, true, `settings-get 应当成功，实际 ${JSON.stringify(reply)}`);
             eq(reply.result?.ai?.model, SEEDED.model,
-                '插件拿到的模型不是应用持有的那一份 —— 这正是"设置里改了模型、Agent 不跟着变"');
+                '插件拿到的模型不是应用持有的那一份 —— 这正是"设置里改了模型、插件不跟着变"');
             eq(reply.result.ai.baseUrl, SEEDED.baseUrl, '地址也必须是应用持有的那一份');
             eq(reply.result.ai.reasoningEffort, SEEDED.reasoningEffort, '档位同样要跟着应用走');
         });

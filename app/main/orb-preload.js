@@ -4,7 +4,7 @@
  * 悬浮球窗口的 preload。
  *
  * 只做三件事：把拖动与展开的 IPC 通道包成函数、报告指针位置、转发主进程的
- * 布局通知。**没有任何业务逻辑** —— 嗅探与 Agent 的请求全部由球自己的渲染层
+ * 布局通知。**没有任何业务逻辑** —— 嗅探请求全部由球自己的渲染层
  * 直接发给扩展的 service worker（球是普通网页，有 `chrome.runtime` 吗？没有 ——
  * 见下）。
  *
@@ -81,7 +81,7 @@ contextBridge.exposeInMainWorld('orbApi', {
         return () => ipcRenderer.removeListener('orb:bridge-status', handler);
     },
 
-    /** 插件推来的事件（嗅探结果、Agent 快照与流式增量） */
+    /** 插件推来的事件（嗅探结果、标签页变化） */
     onEvent: (callback) => {
         const handler = (_event, payload) => callback(payload);
         ipcRenderer.on('orb:event', handler);

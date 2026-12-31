@@ -11,8 +11,8 @@ import type { BridgeResponse } from '../../../shared/meta/bridge';
  *
  *     SW ──connectNative──▶ Chrome 拉起 host.js ──TCP──▶ Electron 主进程
  *
- * 连上之后这条 Port 是双向的：应用发请求过来（球要嗅探结果、要驱动 Agent），
- * 插件发事件过去（嗅探到新媒体、Agent 推快照与流式增量）。
+ * 连上之后这条 Port 是双向的：应用发请求过来（球要嗅探结果），
+ * 插件发事件过去（嗅探到新媒体、标签页变化）。
  *
  * ## 这条 Port 是悬浮球的唯一通路，也是它的生命线
  *

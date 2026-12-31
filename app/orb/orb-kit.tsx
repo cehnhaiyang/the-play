@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
-    AgentState,
     DownloadCapabilities,
     DownloadMediaParams,
     DownloadMediaResult,
@@ -17,22 +16,20 @@ import { requiresFfmpeg } from '../../shared/core';
 import './orb.css';
 
 /**
- * 两个球共用的东西：窗口接口、桥客户端、图标、外壳。
+ * 悬浮球共用的东西：窗口接口、桥客户端、图标、外壳。
  *
  * ## 为什么挤在一个文件里
  *
- * `app/orb` 只保留两个球各自的入口（`agent.html` / `agent.tsx` 与
- * `sniff.html` / `sniff.tsx`）加上这一个共用文件。下面四块**两个球都要用**，
- * 拆成四个文件等于把目录又摊回去，而复制进两个入口是两个球各存一份 ——
+ * `app/orb` 只保留嗅探球入口（`sniff.html` / `sniff.tsx`）加上这一个共用文件。
+ * 拆成多个文件等于把目录又摊回去，而复制进入口是各存一份 ——
  * 桥的错误处理、外壳的拖动逻辑改一处漏一处，正是最不该有的重复。
  *
  * 四块的职责互不重叠，按出现顺序读即可：接口声明 → 桥 → 图标 → 外壳。
  *
  * ## 这里不放的东西
  *
- * 只有单个球用的东西不进这里：纯展示的格式化（`formatTokens`、来源角标文案）
- * 跟着各自的消费方留在入口里。判据是"是不是与插件/主进程的 IO"，
- * 是 IO 才留下 —— 那部分两个球的用法完全一样。
+ * 只有单个球用的东西不进这里：纯展示的格式化跟着消费方留在入口里。
+ * 判据是"是不是与插件/主进程的 IO"，是 IO 才留下。
  */
 
 /* ========================================================================== */
@@ -167,34 +164,7 @@ export interface BrowserTab {
 }
 
 /** 插件推来的事件名。与 extension/src/background 里 emitBridgeEvent 的取值一一对应 */
-export type BridgeEventName = 'sniffed-media' | 'tabs-changed' | 'agent-snapshot' | 'agent-delta';
-
-/** 引擎快照过桥后的形状。`actions` 是函数，JSON 序列化时被丢掉 —— 见下 */
-export type EngineSnapshot = Omit<AgentState, 'actions'> & { revision: number };
-
-/**
- * 球对引擎发起的一次动作。形状与插件的 `AgentAction` 逐条对齐。
- *
- * 这里**再声明一份**而不是从插件 import：球与插件是两个独立的构建产物
- * （插件由 `extension/vite.config.mts` 构建，球由根 `vite.config` 构建），
- * 一个 import 另一个会把对方的整个依赖图拖进来。而 `test/manifest.test.js`
- * 会比对两边的事件名，`agent-action` 的分支由插件的穷尽检查兜住 ——
- * 漏一条在那里是类型错误，不是运行时的静默 undefined。
- */
-export type AgentAction =
-    | { type: 'send'; prompt: string }
-    | { type: 'stop' }
-    | { type: 'clear' }
-    | { type: 'compact' }
-    | { type: 'set-compact-ratio'; ratio: number }
-    | { type: 'remove-message'; id: string }
-    | { type: 'revert-compaction'; id: string }
-    | { type: 'rewind'; id: string }
-    | { type: 'new-session' }
-    | { type: 'import-session'; markdown: string }
-    | { type: 'switch-session'; id: string }
-    | { type: 'rename-session'; id: string; title: string }
-    | { type: 'delete-session'; id: string };
+export type BridgeEventName = 'sniffed-media' | 'tabs-changed';
 
 const api = () => {
     const orb = window.orbApi;
@@ -257,26 +227,6 @@ export const onBridgeEvent = (
         // preload 缺失时界面已经在 bridge() 里报过错，这里不再重复
         return () => undefined;
     }
-};
-
-/* -------------------------------------------------------------------------- */
-/* Agent 的动作                                                                */
-/* -------------------------------------------------------------------------- */
-
-export const agentAction = (action: AgentAction): Promise<unknown> =>
-    bridge<{ result: unknown }>('agent-action', { action }).then((r) => r.result);
-
-/**
- * 回退到某条消息之前，返回该条的提问原文。
- *
- * 单独一个函数而不是让调用方 `agentAction({type:'rewind'})` 再拆结果：
- * 返回值形状是这条动作独有的（其它动作回 `{done:true}`），而"回退之后要把
- * 提问填回输入框"是它唯一的用途 —— 让每个调用点自己拆一层 `result.prompt`
- * 等于把同一个形状写两遍。
- */
-export const rewindTo = async (id: string): Promise<string> => {
-    const result = await agentAction({ type: 'rewind', id }) as { prompt?: string } | null;
-    return result?.prompt || '';
 };
 
 /* -------------------------------------------------------------------------- */
@@ -667,9 +617,8 @@ export const OrbShell = ({
      */
     /*
      * 球与面板**同时挂载**，只切换显示：收起时不能卸载面板，否则输入草稿、
-     * 滚动位置、展开的摘要和消息行内部状态都会丢。主进程收起时会把窗口缩到
-     * 64×64，所以滚动位置不能只靠浏览器保留 —— 由 AgentOrb 通过 onOpenChange
-     * 自己保存并在展开后恢复。
+     * 滚动位置和列表内部状态都会丢。主进程收起时会把窗口缩到 64×64，
+     * 所以滚动位置不能只靠浏览器保留 —— 由入口通过 onOpenChange 自己保存并恢复。
      */
     return (
         <div className="relative h-full w-full">
@@ -711,7 +660,7 @@ export const OrbShell = ({
             {/*
               面板底色：**不用 `backdrop-blur`**。
 
-              底色默认写到 97% 不透明（用户可在 Agent 面板里调节），模糊层剩给
+              底色默认写到 97% 不透明（用户可在面板里调节），模糊层剩给
               用户看的很少 —— 代价却是真的：透明窗口的 backdrop-filter 要求
               合成器每帧重新抓取并模糊窗口**背后的桌面内容**，而面板展开时
               一直在动（流式输出、滚动、拖拽）。换成实色之后画面几乎一样，
@@ -763,9 +712,8 @@ export const OrbShell = ({
               右下角的缩放把手。
 
               形状是**角上的三角形**而不是一个方块：方块会压住面板右下角的内容
-              （Agent 的「发送」按钮离右下角只有 8px，方块热区正好盖住它的一角，
-              点在那里会变成缩放而不是发送）。三角形只覆盖
-              `离右边距离 + 离下边距离 ≤ 16` 的区域，与那个 8×8 的角只有一个点相切。
+              （行尾按钮离右下角很近，方块热区会盖住它的一角）。三角形只覆盖
+              `离右边距离 + 离下边距离 ≤ 16` 的区域。
 
               `clip-path` 同时裁掉命中区（不只是绘制），所以三角形既是外观也是热区，
               不需要额外写一层判据。

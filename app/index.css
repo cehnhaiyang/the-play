@@ -116,35 +116,6 @@
     animation: bp-indeterminate 1.2s ease-in-out infinite;
 }
 
-/* ==========================================================================
-   Agent 边栏（浏览器面板右侧）
-   —— 边栏宽度可拖拽（320–720），所以"字段排几列"必须按**边栏自身宽度**决定，
-   不能用 sm:/lg: 视口断点：1440px 的窗口里，拖到 320 的边栏只有 320px 可用，
-   而 lg:（1024px）会判定为"宽"、把两个输入框硬挤成并排。
-   ========================================================================== */
-.bp-agent-aside {
-    container-type: inline-size;
-    container-name: bpagent;
-}
-
-/* 规则卡片里的字段：默认竖排（窄边栏下并排会挤成竖排单字） */
-.bp-field-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 0.625rem;
-}
-
-/* 边栏拉宽到 460px 以上才切成两列；URL 匹配始终占满整行 */
-@container bpagent (min-width: 460px) {
-    .bp-field-grid {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .bp-field-wide {
-        grid-column: 1 / -1;
-    }
-}
-
 /* prefers-reduced-motion 的覆盖块在文件下方、悬浮球动画之后 ——
    两边选择器特异性相同，谁在后面谁生效，放在这里会被后面的规则盖掉。 */
 

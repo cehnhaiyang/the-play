@@ -3,7 +3,7 @@
  * 插件产物自检：`extension/dist` 是不是一个 Chrome 真能加载的包。
  *
  * 为什么需要这一步：manifest 与各入口里引用的是**固定文件名**
- * （service-worker.js / content.js / offscreen.html），
+ * （service-worker.js），
  * 构建配置里任何一处路径推导写错，产物都会缺文件或引用错路径 ——
  * 而 Chrome 报的永远是同一句"清单文件丢失或不可读取"，
  * 看不出到底缺哪个。这里把每个引用逐个落到磁盘上验证。
@@ -77,6 +77,7 @@ const run = () => {
 
     // 声明了就必须存在 —— 这是"清单文件丢失或不可读取"之外最常见的加载失败
     ok('background.service_worker', mf.background.service_worker);
+    ok('扩展消息总线页（e2e）', 'bus.html');
 
     /*
      * side_panel 必须**不存在**。
@@ -176,20 +177,6 @@ const run = () => {
     }
 
     /*
-     * offscreen.html。
-     *
-     * 它是 `chrome.offscreen.createDocument` 的目标，路径写在代码里而不是
-     * manifest 里 —— 所以没有任何静态检查会盯着它。缺了它的表现是
-     * "Agent 一发消息就报 offscreen 宿主无响应"。
-     */
-    ok('offscreen 宿主文档', 'offscreen.html');
-    const offscreenRefs = fs.existsSync(path.join(DIST, 'offscreen.html'))
-        ? [...fs.readFileSync(path.join(DIST, 'offscreen.html'), 'utf8')
-            .matchAll(/(?:src|href)="([^"]+)"/g)].map((x) => x[1])
-        : [];
-    for (const ref of offscreenRefs) ok('offscreen.html', ref.replace(/^\//, ''));
-
-    /*
      * 已删除的界面产物必须**不存在**。
      *
      * 主构建的 emptyOutDir 会清掉它们 —— 但如果哪天有人把 panel 加回 vite 的
@@ -229,12 +216,10 @@ const run = () => {
         downloads: 'downloads',
         storage: 'storage',
         tabs: 'tabs',
-        // 这两个不是"同名可推导"的：offscreen 没有对应的 API 名，
         // debugger 在类型定义里叫 `_debugger`（导出时才改名），
-        // 所以两者都必须显式列出来，否则漏声明也检查不到。
-        offscreen: 'offscreen',
+        // 必须显式列出来，否则漏声明检查不到。
         debugger: 'debugger',
-        // userScripts 目前没用（js 工具走 debugger），列出来是为了让
+        // userScripts 目前没用，列出来是为了让
         // "哪天改用 userScripts 却忘了声明"变成一条明确的失败
         userScripts: 'userScripts',
     };
@@ -273,9 +258,9 @@ const run = () => {
      * 收不到扩展内的广播。所以每一次"给球推数据"都必须走 `emitBridgeEvent`。
      * 漏掉的表现是：
      *
-     *   · 球能连上、能取到初始快照；
+     *   · 球能连上、能取到初始列表；
      *   · 但**之后再也不会更新** —— 嗅探出新地址列表不动、模型回复逐字
-     *     输出时界面一直空着。
+     *     输出时界面一直空着（已删）。
      *
      * 这种"能连上但不动"最难查：连接是好的，请求也是好的，只有推送断了。
      *
@@ -286,11 +271,10 @@ const run = () => {
      *     `chrome.runtime` 广播 —— 曾经每条快照都多发一遍，收件人根本不存在，
      *     代价是每推一版就把 1MB 量级的 JSON 克隆一次。
      *
-     * 扩展内部另有一条通道（offscreen 的 `ai-*` 发给 SW 里的 chat-port），
-     * 它的 `target` 是 `'chat'`，与球无关，不在这一条的范围内。
+     * 球侧订阅的事件名必须与这里推的逐一对应。
      */
-    const BALL_KINDS = ['sniffed-media', 'tabs-changed', 'agent-snapshot', 'agent-delta'];
-    const swSide = ['background/service-worker.ts', 'background/agent-bridge.ts'];
+    const BALL_KINDS = ['sniffed-media', 'tabs-changed'];
+    const swSide = ['background/service-worker.ts'];
     for (const kind of BALL_KINDS) {
         const pushed = swSide.some((file) => {
             const full = path.join(srcDir, file);
@@ -309,28 +293,6 @@ const run = () => {
             fails.push(`${file} 里又出现了 target: 'ball' 的 chrome.runtime 广播 ——`
                 + '球在 Electron 窗口里，那条消息没有收件人，只是白白克隆一遍大对象');
         }
-    }
-
-    /*
-     * 宿主推事件用的 target 必须与收件人认领的那个字符串**逐字相同**。
-     *
-     * 两端各写一个字面量，拼错一个字母的表现是"调用发出去了、回执也收到了，
-     * 然后界面永远停在正在思考" —— 增量与终局都发进虚空，没有报错。
-     * 这条检查存在的理由与上面那条一样：能连上但不动，最难查。
-     */
-    const hostSrc = fs.readFileSync(path.join(srcDir, 'offscreen', 'host.ts'), 'utf8');
-    const portSrc = fs.readFileSync(path.join(srcDir, 'background', 'chat-port.ts'), 'utf8');
-    const sendTarget = (hostSrc.match(/target:\s*'([a-z-]+)',\s*\n\s*kind:\s*'ai-delta'/) || [])[1];
-    const listenTarget = (portSrc.match(/target\s*!==\s*'([a-z-]+)'/) || [])[1];
-    if (!sendTarget || !listenTarget) {
-        fails.push('找不到宿主 ai-delta 的 target 或 chat-port 的认领判据 —— 这条检查的正则已失配');
-    } else if (sendTarget !== listenTarget) {
-        fails.push(`宿主把 ai-delta 发到 target '${sendTarget}'，而 chat-port 只认 '${listenTarget}' ——`
-            + '增量与终局会全部落进虚空，界面永远停在"正在思考"且不报错');
-    }
-    if (sendTarget === 'ball') {
-        fails.push('宿主的 ai-* 事件又用 target: \'ball\' 了 —— 球在 Electron 窗口里收不到这条，'
-            + '真正的收件人是 SW 里的 chat-port');
     }
 
     /*
@@ -353,33 +315,6 @@ const run = () => {
                 fails.push(`插件会推 '${kind}'，但球的 BridgeEventName 里没有它 —— 球会把它丢掉`);
             }
         }
-    }
-
-    /*
-     * 篡改规则的三个出口必须各司其职，且 Agent 那一口必须真的注入。
-     *
-     * `applyRules` 只改内存 + 注入（工具层，不落盘），`saveRules` 落盘 + 注入
-     * （面板「应用更改」）。两条都只差一行，而差别是"模型能永久改掉浏览器行为"
-     * —— 那正是要挡的事。这里钉住：SW 的 tamper-set 走 saveRules，page-host
-     * 的 tamper.applyRules 走 applyRules 且把 tabId 传下去。
-     *
-     * 后半条尤其容易漏：不传 tabId 时规则进了内存却没进页面，工具回"已生效"
-     * 而页面还在跑旧规则 —— 没有报错，只有"改了没反应"。
-     */
-    const pageHostSrc = stripComments(fs.readFileSync(path.join(srcDir, 'offscreen', 'page-host.ts'), 'utf8'));
-    const applyCall = pageHostSrc.match(/return applyRules\([\s\S]*?\);/);
-    if (!applyCall) {
-        fails.push('offscreen/page-host.ts 的 tamper.applyRules 没有转调 tamper.ts 的 applyRules');
-    } else if (!/tab\?\.id/.test(applyCall[0])) {
-        fails.push('page-host 的 tamper.applyRules 没把当前标签页传给 applyRules ——'
-            + '规则只会进内存，页面里不会生效，而工具会回"已生效"');
-    }
-    if (/saveRules/.test(pageHostSrc)) {
-        fails.push('page-host 调了 saveRules —— 模型改规则不得落盘，那是面板「应用更改」的事');
-    }
-    const swSrc2 = stripComments(fs.readFileSync(path.join(srcDir, 'background', 'service-worker.ts'), 'utf8'));
-    if (!/case 'tamper-set'[\s\S]{0,800}?await saveRules\(/.test(swSrc2)) {
-        fails.push("service-worker 的 tamper-set 没有走 saveRules —— 面板点「应用更改」不会落盘");
     }
 
     // 反过来：声明了却没人用的权限，会在安装时吓退用户（"读取浏览记录"这类提示）

@@ -58,7 +58,6 @@ const main = async () => {
 
     /* ---- 1. 找到球窗口 ---- */
     const sniff = electronTargets.find((t) => t.url.includes('sniff.html'));
-    const agent = electronTargets.find((t) => t.url.includes('agent.html'));
 
     if (!sniff) {
         console.log('\n没有找到嗅探球窗口。目标列表里没有 sniff.html。');
@@ -100,23 +99,7 @@ const main = async () => {
     const off = await page.evaluate(`window.orbApi.bridge('sniffer-set-enabled', { enabled: false })`);
     console.log(`再关掉 → ${JSON.stringify(off)}`);
 
-    /* ---- 6. Agent 球也要能拿快照 ---- */
-    if (agent) {
-        const ap = await Session.connect(agent.webSocketDebuggerUrl);
-        await ap.send('Runtime.enable');
-        await sleep(800);
-        const snap = await ap.evaluate(`window.orbApi.bridge('agent-snapshot')`);
-        const parsed = typeof snap === 'object' ? snap : JSON.parse(snap);
-        console.log(`\nAgent 球 agent-snapshot → ok=${parsed?.ok}`
-            + ` messages=${parsed?.result?.snapshot?.messages?.length ?? '?'}`
-            + ` status=${parsed?.result?.snapshot?.status ?? '?'}`);
-        if (parsed?.error) console.log(`  错误：${parsed.error}`);
-        ap.close();
-    } else {
-        console.log('\n没有找到 Agent 球窗口');
-    }
-
-    /* ---- 7. 界面上到底画出了什么 ---- */
+    /* ---- 6. 界面上到底画出了什么 ---- */
     const rendered = await page.evaluate(`(() => {
         const root = document.getElementById('root');
         return {

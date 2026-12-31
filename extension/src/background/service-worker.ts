@@ -1,5 +1,5 @@
 /**
- * MV3 service worker：嗅探、Cookie、下载、Agent 引擎。
+ * MV3 service worker：嗅探与下载。
  *
  * ## 三条必须守住的 MV3 约束
  *
@@ -41,13 +41,8 @@ import {
     type SniffedMedia,
 } from '../shared/protocol';
 import type { MediaType } from '../../../shared/meta';
-import { agentBridge } from './agent-bridge';
 import { emitBridgeEvent, ensureBridge, setDispatcher } from './bridge-port';
-import { pageHost } from '../offscreen/page-host';
-import { saveRules, loadRules, injectRules } from './tamper';
-import type { AgentEngine } from '../agent/engine';
 import { isGenericTitle, withoutTab } from '../../../shared/core/sniff';
-import type { CookieItem, HeaderRule, TamperRule } from '../../../shared/meta';
 
 /* ========================================================================== */
 /* 1. 状态：一律落 storage，内存只做缓存                                       */
@@ -482,44 +477,6 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
 });
 
 /**
- * 解析要操作哪个标签页。
- *
- * 球跑在 Electron 里，它**不知道** chrome 的 tabId（那是浏览器的概念），
- * 除非用户明确选了某一个标签页。传了就用传的（自检脚本要指定）。
- */
-const resolveTabId = async (tabId?: number): Promise<number | null> => {
-    if (typeof tabId === 'number' && tabId >= 0) return tabId;
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    return typeof tab?.id === 'number' ? tab.id : null;
-};
-
-/** 同上，但没有标签页时直接报错 —— 扫描类操作没有目标可做 */
-const requireTabId = async (tabId?: number): Promise<number> => {
-    const resolved = await resolveTabId(tabId);
-    if (resolved === null) throw new Error('没有可扫描的标签页（当前窗口没有活动页面）');
-    return resolved;
-};
-
-/**
- * 当前活动标签页的地址与标题。
- *
- * **嗅探已经不用它了**（嗅探的作用域是全部标签页，见 scanTargets）。留着是因为
- * Agent 球的「规则 / 请求头 / 存储 / JWT」四个页签要显示"这些操作作用于哪个页面"
- * —— 那几条不带 tabId，插件按活动标签页执行，界面就必须显示同一个答案。
- */
-const activePageInfo = async (): Promise<{ pageUrl: string; title: string }> => {
-    const tabId = await resolveTabId(undefined);
-    if (tabId === null) return { pageUrl: '', title: '' };
-    try {
-        const tab = await chrome.tabs.get(tabId);
-        return { pageUrl: tab.url || '', title: tab.title || '' };
-    } catch {
-        // 标签页刚好被关掉：返回空，让界面退回"全部"而不是拿着过期地址去清错页面
-        return { pageUrl: '', title: '' };
-    }
-};
-
-/**
  * 全部可扫描的标签页 id。
  *
  * 嗅探的作用域是"浏览器里打开的一切"，不是"用户此刻正在看的那个" —— 用户
@@ -884,22 +841,6 @@ chrome.webNavigation.onCompleted.addListener((details) => {
     // 只扫主框架，理由见 scanTab
     if (details.frameId !== 0 || details.tabId < 0) return;
     void (async () => {
-        /*
-         * 篡改钩子的重装。**与嗅探开关无关** —— 规则是用户显式配置的，
-         * 不该因为"没开嗅探"就不生效。
-         *
-         * 必须挂在导航完成上而不是只在改规则时注入：每次导航都会换掉页面的
-         * 主世界，上一次注入的钩子随之消失。不重装的话，用户会看到
-         * "第一页生效、点进第二页就失效"。
-         *
-         * 规则为空时跳过注入：给每个页面白装一遍钩子是纯浪费，且会在页面上
-         * 留下一串控制台日志。
-         */
-        const rules = await loadRules();
-        if (rules.interceptRules.length || rules.requestRules.length || rules.headerRules.length) {
-            await injectRules(details.tabId);
-        }
-
         if (!(await getEnabled())) return;
         await scanTab(details.tabId);
     })();
@@ -924,63 +865,7 @@ const scanTabs = async (tabIds: number[]): Promise<{ added: number; scanned: num
 };
 
 /* ========================================================================== */
-/* 3. Cookie（Tamper 工具用）                                                 */
-/* ========================================================================== */
-
-/**
- * 读一个地址的全部 cookie。
- *
- * 比应用侧的实现**更正确**：`chrome.cookies` 拿到的是浏览器当前真实会话值，
- * 而应用只能读启动时那份快照，Edge 导入那条链更是要求用户先完全退出浏览器。
- */
-const cookiesGet = async (url: string) => {
-    const list = await chrome.cookies.getAll({ url });
-    return list.map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain,
-        path: c.path,
-        secure: c.secure,
-        httpOnly: c.httpOnly,
-        sameSite: c.sameSite,
-        expirationDate: c.expirationDate,
-        session: c.session,
-    }));
-};
-
-const cookieRemove = async (url: string, name: string) => {
-    await chrome.cookies.remove({ url, name });
-};
-
-/**
- * 覆盖一条 cookie 的值。
- *
- * 与页面宿主的 `setCookie` 不同：那条要收完整对象（保留 httpOnly / 过期时间），
- * 这条只给面板用 —— 面板的输入框只能改值。**先读回原条目再改值**，不这么做
- * 就是整条覆盖，会把 httpOnly 与过期时间一起抹掉，会话 cookie 当场降级。
- */
-const cookieSet = async (url: string, name: string, value: string): Promise<boolean> => {
-    const list = await chrome.cookies.getAll({ url });
-    const existing = list.find((c) => c.name === name);
-    if (!existing) return false;
-
-    const domain = existing.domain.startsWith('.') ? existing.domain.slice(1) : existing.domain;
-    const result = await chrome.cookies.set({
-        url,
-        name,
-        value,
-        domain,
-        path: existing.path,
-        secure: existing.secure,
-        httpOnly: existing.httpOnly,
-        ...(existing.expirationDate ? { expirationDate: existing.expirationDate } : {}),
-        ...(existing.sameSite ? { sameSite: existing.sameSite } : {}),
-    });
-    return !!result;
-};
-
-/* ========================================================================== */
-/* 4. 下载                                                                    */
+/* 3. 下载                                                                    */
 /* ========================================================================== */
 
 /**
@@ -1013,7 +898,7 @@ const downloadsStart = async (url: string, filename?: string) => {
  * ## 为什么这一层必须存在
  *
  * 悬浮球跑在 Electron 窗口里，没有 `chrome.*`。它要的一切 —— 嗅探结果、
- * Agent 快照、下载动作 —— 都只能经 native messaging 问到这里。
+ * 下载动作 —— 都只能经 native messaging 问到这里。
  * 所以这个 switch 就是**球能看到的能力全集**：不在表里的方法，
  * 球就是做不到。
  *
@@ -1023,9 +908,8 @@ const downloadsStart = async (url: string, filename?: string) => {
  * `chrome.runtime`，直接发消息即可。两者做的是同一批事，但入口不同：
  * 一个在扩展进程内，一个跨进程。
  *
- * **重叠的部分只有这一份实现** —— `dispatchBall` 把嗅探、下载、Agent 那几条
- * 原样转发到这里，只有球独有、面板没有上下文的（`cookies-*`、`host-ensure`）
- * 留在那边。两份实现必然漂移，实测过一次：给
+ * **重叠的部分只有这一份实现** —— `dispatchBall` 把嗅探、下载那几条
+ * 原样转发到这里。两份实现必然漂移，实测过一次：给
  * `sniffer-set-enabled` 加了"打开时自动扫一次"，只加在这里，而球走的是
  * `dispatchBall` 那一份 —— 用户点开开关看到的仍是空列表，插件自检却全绿。
  *
@@ -1067,16 +951,6 @@ const dispatchBridge = async (method: string, params: unknown): Promise<unknown>
         case 'sniffer-close-tab':
             return closeTab((args as unknown as { tabId: number }).tabId);
 
-        /*
-         * 当前活动标签页。
-         *
-         * **嗅探不用它**（作用域已是全部标签页），Agent 球那四个数据页签用：
-         * `tamper-*` 与 `page-storage-*` 不带 tabId 时作用于活动标签页，
-         * 界面必须显示同一个答案，否则"改了规则但页面没生效"无从解释。
-         */
-        case 'sniffer-active-page':
-            return activePageInfo();
-
         case 'sniffer-scan': {
             const only = (args as { tabId?: number }).tabId;
             // 指定了标签页就只扫它（自检脚本要可控）；否则扫全部
@@ -1087,132 +961,6 @@ const dispatchBridge = async (method: string, params: unknown): Promise<unknown>
         case 'downloads-start': {
             const p = args as unknown as { url: string; filename?: string };
             return { downloadId: await downloadsStart(p.url, p.filename) };
-        }
-
-        case 'agent-snapshot': {
-            const engine = await agentBridge.getEngine();
-            return { snapshot: engine.snapshot() };
-        }
-
-        case 'agent-action': {
-            const engine = await agentBridge.getEngine();
-            return { result: await runAgentAction(engine, { action: (args as unknown as { action: never }).action } as never) };
-        }
-
-        /*
-         * 篡改规则。三条端点分别对应面板上的「规则」「请求头」两个页签：
-         * 读一次、写一次、以及"改完立刻对当前页面生效一次"。
-         *
-         * 注入的**唯一入口**是 tamper.ts 的 `injectRules`，这里只负责转参数 ——
-         * 面板与 Agent 工具各写一份注入代码，必然漂移成"面板里生效、模型改的不生效"。
-         */
-        case 'tamper-get':
-            return { rules: await loadRules() };
-
-        case 'tamper-set': {
-            const p = args as unknown as Partial<{
-                interceptRules: TamperRule[];
-                requestRules: TamperRule[];
-                headerRules: HeaderRule[];
-            }>;
-            const current = await loadRules();
-            // 部分更新：只合并传了的类别。全量覆盖会让"只想改一条请求头"变成
-            // "把用户的拦截规则全清空"。
-            const next = {
-                interceptRules: Array.isArray(p.interceptRules) ? p.interceptRules : current.interceptRules,
-                requestRules: Array.isArray(p.requestRules) ? p.requestRules : current.requestRules,
-                headerRules: Array.isArray(p.headerRules) ? p.headerRules : current.headerRules,
-            };
-            const tabId = (args as { tabId?: number }).tabId;
-            const { saved } = await saveRules(next, await requireTabId(tabId));
-            // 回读落盘后的镜像：面板据此更新，而不是拿它自己刚发出去的那份
-            return { rules: await loadRules(), saved };
-        }
-
-        /*
-         * 只注入、不改规则。
-         *
-         * 存在的理由：注入是**按页面**发生的，而规则是全局的。用户切到一个新标签页
-         * 时那个页面还没装钩子（装钩子挂在 webNavigation.onCompleted 上，而那个
-         * 页面可能在我们改规则之前就加载完了）。面板打开时调一次这条，把当前页补齐。
-         */
-        case 'tamper-inject':
-            return { injected: await injectRules(await requireTabId((args as { tabId?: number }).tabId)) };
-
-        /*
-         * 页面存储。面板的「存储」与「JWT」两个页签都读它。
-         *
-         * 一次把三样都取回来（local / session / cookie）而不是分三条端点：
-         * 面板打开时要同时显示它们，分三次就是三次跨进程往返 + 三个各自可能
-         * 失败的点，而"读到一半"的界面比"读慢一点"更难解释。
-         *
-         * 走 pageHost 而不是自己拼 debugger 调用：那里已经有附着复用与超时，
-         * 再写一份必然在"超时该多久""附着失败怎么办"上漂移。
-         */
-        case 'page-storage-read': {
-            const tabId = await requireTabId((args as { tabId?: number }).tabId);
-            // 三样各自 try：cookie 那条走 chrome.cookies，与 debugger 无关，
-            // 让 debugger 的失败把它一起带走就等于"页面不可调试时看不到 cookie"。
-            const [local, session, cookies] = await Promise.all([
-                pageHost.readWebStorage(tabId, 'local').catch(() => '{}'),
-                pageHost.readWebStorage(tabId, 'session').catch(() => '{}'),
-                pageHost.getCookies(tabId).catch(() => []),
-            ]);
-            /*
-             * pageUrl 取自**刚解析出的那个 tabId**，而不是另问一次"当前活动标签页"。
-             *
-             * 面板要拿它显示"这些存储属于哪个页面"。调用方指定了 tabId 时
-             * （Agent 工具、自检脚本）另问一次活动标签页会答成另一个页面 ——
-             * 显示的地址与实际读到的存储对不上，而两处都"成功"。
-             */
-            let pageUrl = '';
-            try {
-                pageUrl = (await chrome.tabs.get(tabId)).url || '';
-            } catch {
-                // 标签页刚被关掉：存储已经读到了，地址留空比报错有用
-            }
-            return { local, session, cookies, pageUrl };
-        }
-
-        /*
-         * 写一条存储。`value === null` 表示删除 —— 用一个端点而不是两个，
-         * 是因为 `Storage` 本来就只有 setItem / removeItem 两种写，而它们
-         * 共用"哪个区、哪个键"这一半参数。
-         *
-         * `area === 'cookie'` 走另一条实现：cookie 的写入是**整条覆盖**
-         * （见 pageHost.setCookie），必须收完整对象而不是一个字符串值。
-         * 混进同一条分支里会让调用方以为"cookie 也是一个键值对"。
-         */
-        case 'page-storage-write': {
-            const p = args as unknown as {
-                area: 'local' | 'session' | 'cookie';
-                key: string;
-                value: string | null;
-                cookie?: CookieItem;
-            };
-            const tabId = await requireTabId((args as { tabId?: number }).tabId);
-
-            if (p.area === 'cookie') {
-                if (!p.cookie) return { ok: false };
-                /*
-                 * 删除只认 `null`，与下面 web storage 分支同一约定。
-                 *
-                 * 曾经把 `''` 也当删除：面板的就地编辑在输入框清空后失焦即提交，
-                 * 于是"想写成空值"变成了"整条 cookie 被删"，且删掉不可撤销。
-                 *
-                 * 删除本身走 removeCookie：Chrome 没有"按 path 删"的入口，
-                 * 同名不同 path 会被一起删掉。
-                 */
-                if (p.value === null) {
-                    return { ok: await pageHost.removeCookie(tabId, p.cookie.name) };
-                }
-                return { ok: await pageHost.setCookie(tabId, { ...p.cookie, value: p.value }) };
-            }
-
-            const ok = p.value === null
-                ? await pageHost.removeWebStorage(tabId, p.area, p.key)
-                : await pageHost.writeWebStorage(tabId, p.area, p.key, p.value);
-            return { ok };
         }
 
         default:
@@ -1244,12 +992,11 @@ ensureBridge();
 /* ========================================================================== */
 
 /**
- * 三条通道的消息都会到这里：球（经桥）、offscreen 宿主、chat-port。
+ * 两类消息都会到这里：球（经桥）与 SW 内部请求。
  * **必须按 `target` 分流**。
  *
- * 不分流会怎样：宿主推的 `ai-delta`（`target: 'chat'`）被当成未知消息，
- * SW 回一条 `{ok:false}`，而 chat-port 同时在等自己的回包 —— 于是"谁来回这一条"
- * 变成了竞态。协议里带 `target` 就是为了让这件事是确定的。
+ * 不分流会怎样：发给别的接收方的消息被当成未知消息，SW 回一条 `{ok:false}`。
+ * 协议里带 `target` 就是为了让这件事是确定的。
  */
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     const envelope = message as { target?: string; kind?: string } | null;
@@ -1265,13 +1012,6 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
         // 返回 true 才能异步回复。忘了它，球收到的永远是 undefined。
         return true;
     }
-
-    /*
-     * 发给别的文档（offscreen 宿主、chat-port）的消息不是给 SW 的，直接放行。
-     *
-     * 不 return true 就不会占用响应通道，消息继续由真正的接收方处理。
-     */
-    if (envelope?.target === 'host' || envelope?.target === 'chat') return false;
 
     /*
      * 到这里说明消息既没有 target，也不属于已知广播。
@@ -1298,18 +1038,14 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * 两条路径做的是同一批事，只是入口不同 —— 一个在扩展进程内（球经 native
  * messaging 转发过来），一个跨进程（页面里那个球走 `chrome.runtime`）。
  *
- * 原先这里是一份**独立的 switch**，理由写的是"球能做的事严格多于面板，
- * 合并会让'面板能不能调 cookies-get'没有答案"。那个理由对 `cookies-*` /
- * `host-ensure` 成立，但**对嗅探那一批不成立** —— 它们两边
- * 一模一样，而两份实现必然漂移。
+ * 原先这里是一份**独立的 switch**，两份实现必然漂移。
  *
  * 漂移实测过：给 `sniffer-set-enabled` 加了"打开时自动扫一次当前页"，
  * 只加在 `dispatchBridge` 那一份上。球走的是**这一份**，于是用户点开开关
  * 看到的仍然是空列表 —— 而插件那边的自检（走桥）全绿。
  *
- * 所以现在：**重叠的部分一律转发给 `dispatchBridge`**，只有球独有、面板
- * 没有上下文的那些留在这里。新增嗅探类操作时只要往那边加一处，两条路径
- * 一起生效；漏加在这里是一个类型错误（下面按 method 逐个列出）。
+ * 所以现在：**一律转发给 `dispatchBridge`**。新增嗅探类操作时只要往那边
+ * 加一处，两条路径一起生效；漏加在这里是一个类型错误。
  */
 const dispatchBall = async (message: BallRequest): Promise<unknown> => {
     switch (message.kind) {
@@ -1335,127 +1071,14 @@ const dispatchBall = async (message: BallRequest): Promise<unknown> => {
         case 'sniffer-scan':
             return dispatchBridge('sniffer-scan', { tabId: message.tabId });
 
-        /*
-         * 嗅探已经不用它了，但 **Agent 球还在用**：规则 / 请求头 / 存储 / JWT
-         * 四个页签要显示"这些操作作用于哪个页面"。删掉这条分支会让那四个页签
-         * 报"未知消息"—— 而嗅探自己一切正常，看起来像 Agent 坏了。
-         */
-        case 'sniffer-active-page':
-            return dispatchBridge('sniffer-active-page', {});
-
         case 'downloads-start':
             return dispatchBridge('downloads-start', { url: message.url, filename: message.filename });
-
-        case 'agent-snapshot':
-            return dispatchBridge('agent-snapshot', {});
-
-        case 'agent-action':
-            return dispatchBridge('agent-action', { action: message.action });
-
-        case 'tamper-get':
-            return dispatchBridge('tamper-get', {});
-
-        case 'tamper-set':
-            return dispatchBridge('tamper-set', {
-                tabId: message.tabId,
-                interceptRules: message.interceptRules,
-                requestRules: message.requestRules,
-                headerRules: message.headerRules,
-            });
-
-        case 'tamper-inject':
-            return dispatchBridge('tamper-inject', { tabId: message.tabId });
-
-        case 'page-storage-read':
-            return dispatchBridge('page-storage-read', { tabId: message.tabId });
-
-        case 'page-storage-write':
-            return dispatchBridge('page-storage-write', {
-                tabId: message.tabId,
-                area: message.area,
-                key: message.key,
-                value: message.value,
-                cookie: message.cookie,
-            });
-        /* ---- 球独有：面板没有那个上下文 ---- */
-        case 'cookies-get':
-            return cookiesGet(message.url);
-
-        case 'cookies-set':
-            return { saved: await cookieSet(message.url, message.name, message.value) };
-
-        case 'cookies-remove':
-            await cookieRemove(message.url, message.name);
-            return { removed: true };
-
-        /*
-         * Agent 的两条：引擎挂在 agentBridge 上，球只负责转发。
-         *
-         * 这些消息**不带 tabId**：引擎每次都问宿主的 `target()`，
-         * 那是"当前操作哪个页面"的唯一权威。球传一个自己的 tabId 会让同一个
-         * 事实有两个存放处 —— 模型 focus 了别的页面时两边立刻不一致。
-         */
-        case 'host-ensure':
-            await agentBridge.ensureOffscreen();
-            return { ready: true };
 
         default: {
             // 穷尽检查：新增 BallRequest 分支却忘了在这里处理时，
             // 这一行会变成类型错误，而不是运行时的静默 undefined。
             const never: never = message;
             throw new Error(`未知消息：${JSON.stringify(never)}`);
-        }
-    }
-};
-
-/** 引擎上的动作。形状与 AgentState['actions'] 一致，球原样转发 */
-const runAgentAction = async (
-    engine: AgentEngine,
-    message: Extract<BallRequest, { kind: 'agent-action' }>,
-): Promise<unknown> => {
-    const { action } = message;
-    switch (action.type) {
-        case 'send':
-            await engine.actions.send(action.prompt);
-            return { done: true };
-        case 'stop':
-            engine.actions.stop();
-            return { done: true };
-        case 'clear':
-            engine.actions.clear();
-            return { done: true };
-        case 'compact':
-            return { compaction: await engine.actions.compact() };
-        case 'set-compact-ratio':
-            engine.actions.setCompactRatio(action.ratio);
-            return { done: true };
-        case 'remove-message':
-            engine.actions.removeMessage(action.id);
-            return { done: true };
-        case 'revert-compaction':
-            engine.actions.revertCompaction(action.id);
-            return { done: true };
-        case 'rewind':
-            return { prompt: engine.actions.rewindTo(action.id) };
-        /*
-         * 会话五条（含导入）。返回值都是**布尔**而不是 `{done:true}`：它们都可能被合法地
-         * 拒绝（到上限 / 运行中 / 只剩一条），而"点下去什么也没发生"必须能被球看见
-         * —— 原因由引擎写进 `error`，随后那份快照会把它画出来。
-         */
-        case 'new-session':
-            return { done: await engine.actions.newSession() };
-        case 'import-session':
-            return { done: await engine.actions.importSession(action.markdown) };
-        case 'switch-session':
-            return { done: await engine.actions.switchSession(action.id) };
-        case 'rename-session':
-            engine.actions.renameSession(action.id, action.title);
-            return { done: true };
-        case 'delete-session':
-            return { done: await engine.actions.deleteSession(action.id) };
-        default: {
-            const never: never = action;
-            throw new Error(`未知 Agent 动作：${JSON.stringify(never)}`);
         }
     }
 };

@@ -15,11 +15,6 @@ import type {
     EnvelopeCurve,
     FilterKind,
     DrumName,
-    AgentCompaction,
-    AgentMessage,
-    AgentRunStatus,
-    AgentSessionMeta,
-    AgentUsage,
 } from './type';
 
 /**
@@ -872,102 +867,7 @@ export interface Project {
 
 /**
  * ============================================================================
- * 5. 网络篡改与存储工具接口
- * ============================================================================
- */
-
-/**
- * 响应数据拦截与篡改规则
- *
- * 生效范围限于**当前页面主世界**的 JS。以下路径的解析发生在别处，规则不生效：
- * Web Worker / SharedWorker / Service Worker 内的解析、跨域 iframe 内的请求、
- * 页面在引擎装钩前就存下的 JSON.parse 引用、WASM 或原生层解析的 JSON。
- * （Service Worker 本身不构成绕过：它只拦截网络，响应仍由页面主世界解析。）
- */
-export interface TamperRule {
-    /** 规则唯一 ID */
-    id?: string;
-    /** 规则是否启用生效 */
-    enabled: boolean;
-    /**
-     * URL 匹配模式。留空、`*`、`.*` 都表示匹配全部。
-     *
-     * 含 `*`（任意串）或 `?`（任意单字符）时按 glob 匹配，
-     * 否则按子串包含匹配。**不是正则**。
-     *
-     * 匹配对象是「页面地址」与「接口地址」两者取或 —— 针对具体接口写的
-     * 规则（如 `*api.example.com*`）不需要页面地址本身也含该串。
-     */
-    urlPattern: string;
-    /**
-     * 要替换的目标键名。取最后一段：`data.user.id` 与 `id` 等价，都匹配任意
-     * 层级上名为 `id` 的字段。**不是 JSONPath**，不支持下标、通配与过滤。
-     *
-     * 响应/请求路径下按字段名匹配；存储路径下按完整的存储键匹配
-     * （整条写法或它的末段都可以）。
-     */
-    jsonPath: string;
-    /**
-     * 替换目标新值。
-     *
-     * 类型按写法推断，判据是**严格 JSON 数字字面量**：
-     * - `true` / `false` / `null` → 对应类型
-     * - `42` / `3.14` / `-5` / `1e3` → number
-     * - 其余一律按字符串（`007`、`0x10`、`Infinity`、`1.`、`.5`、`+1`、带空格的数字都是字符串）
-     *
-     * 两个特殊写法：
-     * - `=` 前缀强制当字符串：`=007` 得到字符串 `"007"`（而不是数字 7）。
-     *   想写一个**本身以 `=` 开头**的字符串就双写：`==1+1` 得到 `"=1+1"`。
-     * - `undefined` 会让该字段从响应里消失（`JSON.stringify` 会丢掉值为 undefined 的键），
-     *   效果等于删除字段。想写字符串 `"undefined"` 请用 `=undefined`。
-     *
-     * 注意：JSON 响应路径会还原成上述类型，但 **localStorage / sessionStorage 路径
-     * 始终返回字符串** —— Storage 规范规定 `getItem` 只能返回字符串或 null。
-     */
-    newValue: string;
-}
-
-/**
- * HTTP 请求头篡改/注入规则
- */
-export interface HeaderRule {
-    /** 规则唯一 ID */
-    id?: string;
-    /** 是否启用 */
-    enabled: boolean;
-    /** URL 匹配模式，语义同 {@link TamperRule.urlPattern} */
-    urlPattern: string;
-    /** 目标 Header 键名 (如 Referer, User-Agent, Authorization)，大小写不敏感 */
-    headerName: string;
-    /** 注入或覆盖的 Header 值；留空表示**删除**该请求头 */
-    headerValue: string;
-}
-
-/**
- * 一条 Cookie。
- *
- * 字段与 Electron `cookies.get()` 的返回对齐。除 name/value 外全部可选 ——
- * 面板与 Agent 工具都要把它们**原样回填**给 `cookies.set`：
- * 那是整条覆盖语义，漏掉 httpOnly 会把 HttpOnly 会话 cookie 降级成 JS 可读，
- * 漏掉 expirationDate 会把持久 cookie 变成会话 cookie（关窗就掉登录态）。
- */
-export interface CookieItem {
-    name: string;
-    value: string;
-    domain?: string;
-    path?: string;
-    secure?: boolean;
-    httpOnly?: boolean;
-    /** 是否为会话 cookie（无过期时间） */
-    session?: boolean;
-    /** Unix 秒级过期时间 */
-    expirationDate?: number;
-    sameSite?: string;
-}
-
-/**
- * ============================================================================
- * 6. Webview 与 Electron 桌面环境接口 (不使用 declare global，显式强类型契约)
+ * 5. Webview 与 Electron 桌面环境接口 (不使用 declare global，显式强类型契约)
  * ============================================================================
  */
 
@@ -1590,12 +1490,6 @@ export interface ElectronAPI {
      * 发生在主窗口里。所以嗅探结果入列只能经主进程中转到这里。
      */
     onPlayMediaPush: (callback: (items: PlayMediaItem[]) => void) => () => void;
-    /** 读取指定域名的 Cookie */
-    getCookies: (url: string) => Promise<any[]>;
-    /** 设置 Cookie 项 */
-    setCookie: (details: any) => Promise<void>;
-    /** 移除指定名称的 Cookie */
-    removeCookie: (url: string, name: string) => Promise<void>;
     /** 画廊（多站点）API：按 site 分发，站点差异在主进程 registry 里 */
     gallery?: ElectronGalleryAPI;
     /** 默认站点（acgmho）的别名视图；与 gallery 走同一批 handler */
@@ -1726,7 +1620,7 @@ export const getElectronAPI = (): ElectronAPI | undefined => {
 
 /**
  * ============================================================================
- * 7. ACGMHO 图集下载相关接口
+ * 6. ACGMHO 图集下载相关接口
  * ============================================================================
  */
 
@@ -2028,7 +1922,7 @@ export interface GalleryFetchProgress {
 
 /**
  * ============================================================================
- * 8. ACG 详情探测与画廊分组
+ * 7. ACG 详情探测与画廊分组
  * ============================================================================
  */
 
@@ -2124,131 +2018,7 @@ export interface GalleryMarkerManifest {
 
 /**
  * ============================================================================
- * 9. Agent 工作空间
- * ============================================================================
- *
- * 引擎与它的宿主接口都在 `extension/src/agent/`：Agent 是浏览器侧的能力
- * （要 tabId、chrome.cookies、页面主世界执行），应用侧没有任何调用者。
- *
- * 这里只留 `AgentState` 与它引用的记录类型 —— 它们是**界面契约**，
- * 悬浮球按这个形状渲染，而 `shared/core/agent-export.ts`
- * 也按 `AgentMessage[]` 导出会话 Markdown。
- */
-
-export interface AgentState {
-    messages: AgentMessage[];
-    /**
-     * 全部会话的元信息，按创建时刻倒序（新的在最前）。**至少一条**：
-     * 引擎不让自己落到零会话 —— 没有会话时连"提问"都没有地方可落。
-     */
-    sessions: AgentSessionMeta[];
-    /** 当前会话的 id。上面的 `messages` 就是它的消息 */
-    activeSessionId: string;
-    status: AgentRunStatus;
-    error: string;
-    /**
-     * 现在能不能改历史、能不能换会话（删除 / 回退 / 清空 / 新建 / 切换 / 删除会话）。
-     *
-     * 运行中或压缩中为 false。运行中是因为主循环正拿着 messages 追加，此刻改动会和
-     * 它的下一次 appendMessage 抢同一个数组；压缩中是因为摘要调用的锚点算在开始时
-     * 那一刻，历史一变这次调用就白跑。**快照与每一个这样的动作共用同一个判据**
-     * （引擎里的 locked），界面据此禁用按钮，而不是让用户点了没反应。
-     */
-    canEdit: boolean;
-    /** 会话累计 token 统计（含当前上下文占用） */
-    usage: AgentUsage;
-    /**
-     * 上下文是否已达硬门槛。为 true 时输入框禁用，且 send() 直接拒绝。
-     *
-     * 与 canCompact 正交：门槛到了但消息太少时（按当前档位算不出可压的内容），
-     * 压缩救不了，只能清空 —— 界面必须分别处理这两种情况。
-     */
-    contextFull: boolean;
-    /**
-     * 现在压缩有没有意义：按当前档位压缩后至少能少发送 1 条原文，按钮才启用。
-     *
-     * 与 contextFull 正交：前者是"满了"，后者是"压得动吗"。合成一个判据会让用户
-     * 在两件不同的事之间猜。
-     */
-    canCompact: boolean;
-    /** 正在压缩中（摘要调用在途）。界面据此禁用按钮并显示进度 */
-    compacting: boolean;
-    /** 当前压缩档位（0.4 / 0.6 / 0.8 / 1），落盘持久化 */
-    compactRatio: number;
-    actions: {
-        send: (prompt: string) => Promise<void>;
-        stop: () => void;
-        clear: () => void;
-        /**
-         * 新建一条会话并切过去。
-         *
-         * 已达 `MAX_SESSIONS` 时返回 false 并写一条 error —— 界面上那句"为什么
-         * 建不出来"必须由这里给，而不是让按钮点了没反应。
-         */
-        newSession: () => Promise<boolean>;
-        /**
-         * 把导出的 `.md` 会话文件反向导入成一条新会话并切过去。
-         *
-         * 解析失败、已达会话上限、运行中/压缩中时返回 false 并写一条 error
-         * —— 与其它会话动作同一个回执口径，界面据快照的 error 说明原因。
-         */
-        importSession: (markdown: string) => Promise<boolean>;
-        /**
-         * 切换会话。返回是否切成功。
-         *
-         * 运行中 / 压缩中一律拒绝：主循环正拿着当前这份 messages 追加，中途换一份
-         * 会让这一轮的结果落进**另一条会话**，而"哪条会话得到了这些消息"没有答案。
-         */
-        switchSession: (id: string) => Promise<boolean>;
-        /**
-         * 给会话改名。空串表示恢复自动名字（第一条提问）。
-         *
-         * 长度由引擎截断（`agentSessionTitle` 同一把尺子），调用方不必自己裁。
-         */
-        renameSession: (id: string, title: string) => void;
-        /**
-         * 删除一条会话，连同它的历史。返回是否删成功。
-         *
-         * 只剩一条时拒绝：会话数是"至少一条"的不变式，删空了就没有地方落提问了
-         * （要清掉内容请用 clear）。
-         */
-        deleteSession: (id: string) => Promise<boolean>;
-        /** 删除单条消息体（只删这一条，不牵连同轮的其他消息） */
-        removeMessage: (id: string) => void;
-        /**
-         * 回退到某次压缩之前：删掉这条分界线及之后的全部分界线，保留所有原文
-         * 消息。运行中 / 压缩中拒绝（与其它改历史的动作共用 canEdit 闸门）。
-         */
-        revertCompaction: (id: string) => void;
-        /**
-         * 回退到某条消息**之前**：这条连同它之后的全部移除。
-         *
-         * 与 removeMessage 同一粒度（都只认这一条），差别在于一个删中间、
-         * 一个砍尾巴。返回该条的提问原文供填回输入框；这条不是用户提问时返回空串。
-         */
-        rewindTo: (id: string) => string;
-        /**
-         * 把分界线之后的完整累积上下文（上次摘要 + 全部原文）压成结构化摘要，
-         * 压缩后按当前档位只保留末尾一段原文。
-         *
-         * **只由用户手动触发，没有自动压缩。** 压缩会改写上下文并多花一次模型调用，
-         * 这两样代价都不该由程序替他决定；程序只负责在 contextFull 时拦住他。
-         * 原文与压缩记录都保留，用户可以通过分界线回退。
-         *
-         * 返回压缩记录；无可压消息或正在运行 / 压缩中时返回 null。
-         */
-        compact: () => Promise<AgentCompaction | null>;
-        /**
-         * 切换压缩档位（0.4 / 0.6 / 0.8 / 1）。非法值直接忽略 ——
-         * 界面只会从 COMPACT_RATIOS 里选，这里是防手写调用传错。
-         */
-        setCompactRatio: (ratio: number) => void;
-    };
-}
-
-/**
- * ============================================================================
- * 10. 播放列表与 AI 绘本入列
+ * 9. 播放列表与 AI 绘本入列
  * ============================================================================
  */
 
@@ -2377,7 +2147,7 @@ export interface UsePlayReturn {
 
 /**
  * ============================================================================
- * 11. 磁力搜索与 ACGMHO 图集保存
+ * 10. 磁力搜索与 ACGMHO 图集保存
  * ============================================================================
  */
 
@@ -2407,7 +2177,7 @@ export interface AcgSaveTask {
 
 /**
  * ============================================================================
- * 12. 音频引擎：编译产物与和弦
+ * 11. 音频引擎：编译产物与和弦
  * ============================================================================
  */
 
@@ -2479,7 +2249,7 @@ export interface ChordSymbol {
 
 /**
  * ============================================================================
- * 13. 组件 Props 与对外 ref
+ * 12. 组件 Props 与对外 ref
  * ============================================================================
  */
 

@@ -1,14 +1,12 @@
 /**
  * 插件内部的消息协议。
  *
- * ## 三个执行环境，刻意分开
+ * ## 两个执行环境，刻意分开
  *
  * 各有各的能力边界，消息**不能混着发**：
  *
  *   · **service worker**（`background/`）—— 有 `chrome.*` 全套，没有 DOM，
- *     空闲约 30 秒被回收。放短命、事件驱动的活：嗅探、cookie、下载、debugger。
- *   · **offscreen 文档**（`offscreen/`）—— 有 DOM、有 localStorage，生命周期
- *     跟扩展走（不受 30 秒回收影响）。放长命、要持续在途的活：Agent 的模型调用。
+ *     空闲约 30 秒被回收。放短命、事件驱动的活：嗅探、下载、标签页管理。
  *   · **content script**（`content/`）—— 在页面里，有 DOM 但**受页面 CSP 约束**。
  *     只做展示与输入，不发任何网络请求。
  *
@@ -18,9 +16,9 @@
  *
  * ## 为什么每条消息都带 `target`
  *
- * content script 的 `chrome.runtime.sendMessage` 会同时送到 SW 与 offscreen ——
- * 两边都挂 `onMessage` 时，"谁来回这一条"取决于谁先调 `sendResponse`，
- * 而那是竞态。所以每条消息显式声明目标，各环境只处理属于自己的那些。
+ * content script 的 `chrome.runtime.sendMessage` 会同时送到多个监听者 ——
+ * "谁来回这一条"取决于谁先调 `sendResponse`，而那是竞态。
+ * 所以每条消息显式声明目标，各环境只处理属于自己的那些。
  * 写错目标的表现是"消息发出去没人接"，而不是偶发的错答案。
  *
  * ## 与 `shared/meta/bridge.ts` 的 `BridgeRequest` 不是一回事
@@ -30,7 +28,7 @@
  * 会让"这个字段能不能放"变成看运气 —— 在这里随手塞一张 base64 图片没问题，
  * 同样的代码走桥就会静默失败。
  */
-import type { AiChatMessage, AiConfig, AiReply, AiToolSpec, AiUsage, CookieItem, HeaderRule, MediaSourceChannel, MediaType, ReasoningEffort, TamperRule } from '../../../shared/meta';
+import type { MediaSourceChannel, MediaType } from '../../../shared/meta';
 
 /* ========================================================================== */
 /* 0. 公共                                                                     */
@@ -122,25 +120,9 @@ export const STORAGE_KEYS = {
 /**
  * 悬浮球发给 SW 的请求。
  *
- * `target` 固定为 `'sw'` —— offscreen 文档看到这个字段就不处理。
+ * `target` 固定为 `'sw'`。
  * 存在的理由见文件头"为什么每条消息都带 target"。
  */
-/** 球对引擎发起的一次动作。形状对齐 `AgentState['actions']`，逐条映射 */
-export type AgentAction =
-    | { type: 'send'; prompt: string }
-    | { type: 'stop' }
-    | { type: 'clear' }
-    | { type: 'compact' }
-    | { type: 'set-compact-ratio'; ratio: number }
-    | { type: 'remove-message'; id: string }
-    | { type: 'revert-compaction'; id: string }
-    | { type: 'rewind'; id: string }
-    | { type: 'new-session' }
-    | { type: 'import-session'; markdown: string }
-    | { type: 'switch-session'; id: string }
-    | { type: 'rename-session'; id: string; title: string }
-    | { type: 'delete-session'; id: string };
-
 export type BallRequest =
     | { target: 'sw'; kind: 'sniffer-get-state' }
     | { target: 'sw'; kind: 'sniffer-set-enabled'; enabled: boolean }
@@ -171,130 +153,4 @@ export type BallRequest =
      * 而不是"用户此刻正在看的那个"。
      */
     | { target: 'sw'; kind: 'sniffer-scan'; tabId?: number }
-    /**
-     * 当前活动标签页。
-     *
-     * **嗅探不再用它** —— 嗅探的作用域已经是"浏览器里打开的全部标签页"，
-     * 球按 `SniffedMedia.tabId` 筛选，不再需要问"当前是哪个页面"。
-     * 留着是给 Agent 球的「规则 / 请求头 / 存储 / JWT」四个页签显示作用对象：
-     * 那几条端点不带 tabId 时由插件作用于活动标签页，界面必须显示同一个答案。
-     */
-    | { target: 'sw'; kind: 'sniffer-active-page' }
-    | { target: 'sw'; kind: 'downloads-start'; url: string; filename?: string }
-    /** 读引擎当前快照。球每次打开面板都要一次 —— 它可能刚随页面注入 */
-    | { target: 'sw'; kind: 'agent-snapshot' }
-    /** 对引擎发起一次动作 */
-    | { target: 'sw'; kind: 'agent-action'; action: AgentAction }
-    /**
-     * 确保 offscreen 宿主文档已存在。
-     *
-     * 必须经 SW 中转：`chrome.offscreen` 不在 content script 可见的 API 集合里。
-     */
-    | { target: 'sw'; kind: 'host-ensure' }
-    | { target: 'sw'; kind: 'cookies-get'; url: string }
-    | { target: 'sw'; kind: 'cookies-set'; url: string; name: string; value: string }
-    | { target: 'sw'; kind: 'cookies-remove'; url: string; name: string }
-    /** 读篡改规则（面板的「规则」「请求头」两个页签） */
-    | { target: 'sw'; kind: 'tamper-get' }
-    /** 写篡改规则。只传要改的类别，其余原样保留 */
-    | {
-        target: 'sw';
-        kind: 'tamper-set';
-        tabId?: number;
-        interceptRules?: TamperRule[];
-        requestRules?: TamperRule[];
-        headerRules?: HeaderRule[];
-    }
-    /** 只注入、不改规则：把当前页补齐（切标签页之后那个页面还没装钩子） */
-    | { target: 'sw'; kind: 'tamper-inject'; tabId?: number }
-    /** 读页面存储（local / session / cookie）——「存储」与「JWT」页签的数据源 */
-    | { target: 'sw'; kind: 'page-storage-read'; tabId?: number }
-    /** 写一条存储。`value === null` 表示删除；`area === 'cookie'` 时另收完整 cookie 对象 */
-    | {
-        target: 'sw';
-        kind: 'page-storage-write';
-        tabId?: number;
-        area: 'local' | 'session' | 'cookie';
-        key: string;
-        value: string | null;
-        cookie?: CookieItem;
-    };
-
-/* ========================================================================== */
-/* 2. service worker ↔ offscreen 宿主文档                                      */
-/* ========================================================================== */
-
-/**
- * 模型调用的一次请求。
- *
- * 走 offscreen 而不是 SW 或球自己的原因，两条都是硬约束：
- *
- *  1. **球里不能发**。MV3 起 content script 的 fetch 不再豁免页面 CSP，
- *     落在 `connect-src` 白名单外的站点上会直接失败 —— 且失败与否取决于
- *     用户打开的是哪个网站，表现为"Agent 时好时坏"。
- *  2. **SW 里不稳**。一次流式补全可能持续几分钟，而 SW 空闲约 30 秒就被回收。
- *     它是否会被"在途 fetch"续命，我没有可实测的依据，不能拿它当设计前提。
- *
- * offscreen 文档没有这两个问题：它是扩展自己的页面，CSP 是自己的那份，
- * 生命周期也不随空闲回收。
- */
-export interface HostChatRequest {
-    target: 'host';
-    kind: 'ai-chat';
-    /** 用于把流式增量与最终结果对回这一次请求 */
-    requestId: string;
-    /**
-     * 本次调用使用的模型配置。
-     *
-     * **必须随请求带进来，不能由 offscreen 自己读。** 配置的所有者是应用主进程
-     * （settings.json），offscreen 文档既没有 electronAPI，扩展的 localStorage
-     * 也不是它存放的地方 —— 让它自己读的结果是每一级回落依次命中、最终拿着
-     * 内置默认值去调模型，且全程不报错。SW 能过桥拿到真值，所以由 SW 填。
-     */
-    aiConfig: AiConfig;
-    system?: string;
-    messages: AiChatMessage[];
-    temperature?: number;
-    maxTokens?: number;
-    reasoningEffort?: ReasoningEffort;
-    /**
-     * 可调用的工具与选择策略。
-     *
-     * 必须随请求带过去：真正发请求的是 offscreen 文档，它不认识 Agent 的工具表 ——
-     * 让它在那边自己拼一份，就等于把"有哪些工具"变成两个来源。
-     */
-    tools?: AiToolSpec[];
-    toolChoice?: 'auto' | 'none' | 'required';
-}
-
-export type HostRequest =
-    | HostChatRequest
-    | { target: 'host'; kind: 'ai-ready' }
-    /** 用户点了停止：中止在途的那次补全 */
-    | { target: 'host'; kind: 'ai-cancel'; requestId: string };
-
-/**
- * 宿主文档推给 SW 里 chat-port 的流式增量与终局。
- *
- * `target` 是 `'chat'` 而不是 `'ball'`：收件人从来不是悬浮球，而是
- * `background/chat-port.ts` 里的登记表（它按 requestId 认领属于自己的那些）。
- * 球跑在 Electron 窗口里，根本收不到 `chrome.runtime` 广播 —— 曾经写 `'ball'`
- * 只会让下一个人以为球在监听这条通道。
- *
- * 也不能复用 `'sw'`：那是 `BallRequest` 的收件人，SW 会把这条当成未知端点
- * 回一句 `{ok:false}`，与 chat-port 抢同一个响应通道。
- */
-export type HostEvent =
-    | { target: 'chat'; kind: 'ai-delta'; requestId: string; content?: string; reasoning?: string }
-    | {
-        target: 'chat';
-        kind: 'ai-done';
-        requestId: string;
-        /**
-         * 完整结果。**三者必须一起回来**：只回 reply 的话，上层无从区分
-         * "模型说完了"与"这一步要调工具"，也无从知道回复是否被输出上限截断。
-         */
-        reply?: AiReply;
-        usage?: AiUsage;
-        error?: string;
-    };
+    | { target: 'sw'; kind: 'downloads-start'; url: string; filename?: string };

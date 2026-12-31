@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 两个悬浮球的窗口。
+ * 悬浮球的窗口。
  *
  * ## 为什么球必须由 Electron 画，而不是插件自己开窗口
  *
@@ -23,11 +23,9 @@
  * 展开后的面板是用户正在操作的窗口，不能一直压在别的程序上面，所以取消置顶。
  * 置顶只允许出现在收起态，不能在 `setOpen` 的展开分支里恢复。
  *
- * ## 每个球一个独立窗口
+ * ## 球是独立窗口
  *
- * 不是"一个窗口放两个球"。两个球各自有生命周期、各自的位置、各自的展开尺寸，
- * 塞进一个窗口就必须共享一个矩形 —— 而那个矩形要同时满足"球形态"和"面板形态"，
- * 结果是两个都做不好。分开之后每个窗口只有一种形态，尺寸就是内容尺寸。
+ * 球与主窗口分开，因此它自己的窗口只有一种形态，尺寸就是内容尺寸。
  *
  * ## 尺寸：球是固定的，面板由用户拖
  *
@@ -65,7 +63,7 @@ const fs = require('fs');
 const { BrowserWindow, ipcMain, screen } = require('electron');
 
 /* ========================================================================== */
-/* 1. 两个球的定义                                                            */
+/* 1. 球的定义                                                                */
 /* ========================================================================== */
 
 /**
@@ -105,17 +103,6 @@ const ORB_DEFS = {
         panel: { w: 380, h: 520 },
         /** 能拖到的最小尺寸。再窄列表行就挤成一团，再矮就只剩标题栏 */
         panelMin: { w: 300, h: 320 },
-        /** 默认位置：右下角 */
-        defaultCorner: 'bottom-right',
-    },
-    agent: {
-        title: 'Agent',
-        /** 对话比嗅探列表高：要留出输入框、压缩记录与多轮消息 */
-        panel: { w: 520, h: 760 },
-        /** 比嗅探宽：顶部那排标签页在 420 以下会折成两行 */
-        panelMin: { w: 420, h: 480 },
-        /** 默认位置：右侧中部偏下。与嗅探球错开，否则两个球完全重叠 */
-        defaultCorner: 'right',
     },
 };
 
@@ -215,9 +202,9 @@ const clampPanel = (id, size, workArea) => {
  *
  * 这是实测踩过的坑：`BrowserWindow` 的构造参数与 `setBounds` 都只认
  * `x` / `y`，多写的 `left` / `top` **既不报错也不生效**，窗口直接按默认
- * 位置（屏幕居中）出现。后果是两个球**精确重叠在屏幕正中**，用户只看得到
- * 上面那一个 —— 而 orb-positions.json 里明明存着两个不同的坐标，
- * 看上去一切正常。这类"参数名写错但完全静默"的错误只能靠实测发现。
+ * 位置（屏幕居中）出现，球心存下来的坐标与实际窗口对不上，
+ * 而 orb-positions.json 里看起来一切正常。
+ * 这类"参数名写错但完全静默"的错误只能靠实测发现。
  */
 const frameFor = (center, size, workArea) => {
     const maxX = workArea.x + workArea.width - size.w - MARGIN;
@@ -227,22 +214,11 @@ const frameFor = (center, size, workArea) => {
     return { x, y, width: size.w, height: size.h };
 };
 
-/** 默认球心。两个球错开，否则新用户只看得见上面那一个 */
+/** 默认球心：右下角 */
 const defaultCenter = (id, workArea) => {
-    const def = ORB_DEFS[id];
     const right = workArea.x + workArea.width - MARGIN - BALL_SIZE / 2;
     const bottom = workArea.y + workArea.height - MARGIN - BALL_SIZE / 2;
-    if (def.defaultCorner === 'bottom-right') return { x: right, y: bottom };
-    /*
-     * 'right'：右侧、纵向约 60% 处。
-     *
-     * 与右下角那颗**至少拉开一个球的距离**：两颗球都是 64px，而
-     * "不重叠"的判据是球心距离 ≥ 64px。0.6 这个比例在 728px 高的工作区上
-     * 给出约 291px 的纵向差，足够；但窗口很矮时（比如 400px）只有 240px，
-     * 仍然够。真正的下限由下面的 max() 保证。
-     */
-    const y = workArea.y + Math.max(workArea.height * 0.6, BALL_SIZE * 1.5);
-    return { x: right, y: Math.min(y, bottom - BALL_SIZE * 1.5) };
+    return { x: right, y: bottom };
 };
 
 /* ========================================================================== */
@@ -273,8 +249,8 @@ const isDev = () => !require('electron').app.isPackaged;
 /**
  * 球窗口加载的页面。
  *
- * 两个球各是一个独立 HTML，而不是同一个页面靠 query 区分：分开之后各自的
- * bundle 只含自己要用的东西，Agent 那份不会把嗅探的列表组件也带上。
+ * 球是一个独立 HTML，而不是主窗口靠 query 区分：分开之后各自的
+ * bundle 只含自己要用的东西。
  */
 const orbUrl = (id) => {
     if (isDev()) return `http://localhost:5173/orb/${id}.html`;
@@ -323,7 +299,7 @@ const createOrb = (id) => {
         maximizable: false,
         minimizable: false,
         fullscreenable: false,
-        // 球不该在任务栏里占一格。两个球占两格会让任务栏变脏
+        // 球不该在任务栏里占一格
         skipTaskbar: true,
         hasShadow: false,
         show: false,
@@ -679,7 +655,7 @@ const createOrbs = () => {
 };
 
 /**
- * 重新显示两个球。
+ * 重新显示球。
  *
  * 球没有关闭按钮（无边框窗口没有系统菜单），所以正常路径下它们一直在。
  * 这个入口给"窗口被意外销毁"兜底 —— 也留给主窗口以后做开关用。
@@ -695,7 +671,7 @@ const showOrbs = () => {
     }
 };
 
-/** 让两个球随主窗口一起退出。不这么做的话主窗口关了球还留着，进程不退出 */
+/** 让球随主窗口一起退出。不这么做的话主窗口关了球还留着，进程不退出 */
 const destroyOrbs = () => {
     for (const [, entry] of orbs) {
         if (!entry.win.isDestroyed()) entry.win.destroy();

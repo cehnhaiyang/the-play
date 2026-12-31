@@ -29,6 +29,7 @@
   },
   "exclude": [
     "extension",
+    "bAgent",
     "app/main",
     "新建文件夹"
   ]

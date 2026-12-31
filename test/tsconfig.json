@@ -28,8 +28,6 @@
     "../extension/src/shared/classify.ts",
     "../extension/src/shared/inpage.ts",
     "../extension/src/shared/protocol.ts",
-    "../extension/src/agent/**/*.ts",
-    "../extension/src/offscreen/host.ts",
     "../extension/src/background/bridge-port.ts"
   ]
 }

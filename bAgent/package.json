@@ -5,6 +5,7 @@
   "description": "bAgent：独立的 MV3 浏览器 Agent 插件",
   "scripts": {
     "build": "node scripts/build.js",
-    "typecheck": "node scripts/check.js"
+    "typecheck": "node scripts/check.js",
+    "test": "node test/run.js"
   }
 }

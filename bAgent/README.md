@@ -4,12 +4,12 @@
 
 ## 安装
 
-1. 构建：`node .extension/scripts/build.js`
-2. 注册本机沙箱 host（Windows，仅需一次，HKCU 无需管理员）：`node .extension/host/install.js`
-3. `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选 `.extension/dist`
+1. 构建：`node bAgent/scripts/build.js`
+2. 注册本机沙箱 host（Windows，仅需一次，HKCU 无需管理员）：`node bAgent/host/install.js`
+3. `chrome://extensions` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选 `bAgent/dist`
 4. 点击工具栏图标在当前页面展开浮层面板（再次点击收起，页面本身不会被挤动；拖标题栏移动、拖右下角调整大小，位置与尺寸会记住）；在「设置」中填写服务商、Base URL、API Key 与模型
 
-沙箱根目录固定为插件根目录下的 `sandbox/`（即 `.extension/sandbox`），不提供配置。卸载 host：`node .extension/host/install.js --uninstall`。
+沙箱根目录固定为插件根目录下的 `sandbox/`（即 `bAgent/sandbox`），不提供配置。卸载 host：`node bAgent/host/install.js --uninstall`。
 
 ## 目录分层
 
@@ -27,7 +27,7 @@
 
 ## 校验
 
-- `node .extension/scripts/check.js` — TypeScript 严格检查
-- `node .extension/scripts/host-check.js` — native messaging 帧协议与沙箱越界防护
-- `node .extension/scripts/build.js` — Vite 构建 + 清单/扩展 ID 一致性 + SW 加载自检
-- `node .extension/scripts/sw-check.js` — 单独运行 SW 产物加载与 hydrate 自检
+- `node bAgent/scripts/check.js` — TypeScript 严格检查
+- `node bAgent/scripts/host-check.js` — native messaging 帧协议与沙箱越界防护
+- `node bAgent/scripts/build.js` — Vite 构建 + 清单/扩展 ID 一致性 + SW 加载自检
+- `node bAgent/scripts/sw-check.js` — 单独运行 SW 产物加载与 hydrate 自检

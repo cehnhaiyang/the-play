@@ -56,7 +56,7 @@ const sandboxPort: SandboxPort = (request) => new Promise((resolve, reject) => {
         else finish(() => reject(new Error(message.error || '本机沙箱调用失败')));
     });
     port.onDisconnect.addListener(() => {
-        const error = chrome.runtime.lastError?.message || '本机沙箱未连接，请先运行 .extension/host/install.js';
+        const error = chrome.runtime.lastError?.message || '本机沙箱未连接，请先运行 bAgent/host/install.js';
         finish(() => reject(new Error(error)));
     });
     try {

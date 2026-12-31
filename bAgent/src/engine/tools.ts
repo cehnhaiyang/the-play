@@ -721,7 +721,7 @@ export const dispatchTool = async (
                 // 回一句"未知错误"模型会反复改参数，而改参数永远好不了
                 return JSON.stringify({
                     error: `The local sandbox is unavailable: ${errorText(e)}. `
-                        + 'Check that the native host is installed (.extension/host/install.js).',
+                        + 'Check that the native host is installed (bAgent/host/install.js).',
                 });
             }
 

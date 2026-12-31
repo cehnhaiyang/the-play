@@ -880,7 +880,7 @@ const AgentPanel = ({
             {!connected && (
                 <Banner tone="amber">
                     没有连上扩展后台。请确认扩展已在浏览器中加载并启用；
-                    需要 sandbox 时请先运行 <code className="font-mono">node .extension/host/install.js</code> 并重启浏览器。
+                    需要 sandbox 时请先运行 <code className="font-mono">node bAgent/host/install.js</code> 并重启浏览器。
                 </Banner>
             )}
 

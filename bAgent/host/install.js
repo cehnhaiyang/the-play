@@ -7,7 +7,7 @@
  * Windows 下 Chrome 无法直接执行 .js（不认 shebang），所以生成一个 .cmd 包一层
  * node.exe —— 与本项目原 host 安装脚本同一做法。
  *
- * 用法：node .extension/host/install.js [--uninstall]
+ * 用法：node bAgent/host/install.js [--uninstall]
  */
 const fs = require('node:fs');
 const os = require('node:os');

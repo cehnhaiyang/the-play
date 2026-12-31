@@ -12,7 +12,7 @@ const { handle } = require('./sandbox');
 const HOST_NAME = 'com.bagent.host';
 
 /**
- * 沙盒根目录：插件根目录（`.extension`）下的 `sandbox/`，固定，不提供配置。
+ * 沙盒根目录：插件根目录（`bAgent`）下的 `sandbox/`，固定，不提供配置。
  *
  * 按本文件位置解析：本文件在 <插件根>/host/ 下，上一级就是插件根，不写死盘符。
  */

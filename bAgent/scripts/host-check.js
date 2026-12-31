@@ -13,12 +13,12 @@ const hostSrc = path.join(__dirname, '..', 'host');
  * 放进临时目录跑才不会写进插件自己的 sandbox/。
  */
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-host-check-'));
-const hostDir = path.join(tmpBase, 'extension', 'host');
+const hostDir = path.join(tmpBase, 'bagent', 'host');
 fs.mkdirSync(hostDir, { recursive: true });
 for (const file of ['host.js', 'sandbox.js']) {
     fs.copyFileSync(path.join(hostSrc, file), path.join(hostDir, file));
 }
-const tmpRoot = path.join(tmpBase, 'extension', 'sandbox');
+const tmpRoot = path.join(tmpBase, 'bagent', 'sandbox');
 
 const child = spawn(process.execPath, [path.join(hostDir, 'host.js')], {
     stdio: ['pipe', 'pipe', 'pipe'],

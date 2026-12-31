@@ -6,7 +6,7 @@
  *
  * 引擎与页面宿主放 SW（需要 chrome.tabs / cookies / debugger），长跑的模型
  * 请求放 offscreen 文档；引擎在跑时每 20 秒碰一次 chrome.storage 保活。
- * 面板不是浏览器的 sidePanel，而是内容脚本注入的页面内浮层。
+ * 面板以独立 popup 窗口打开 panel.html，脱离网页视口限制。
  */
 import { AgentEngine } from '../engine/engine';
 import type { EngineSnapshot, EngineStorage, ChatPort, SandboxPort } from '../domain/ports';
@@ -28,9 +28,9 @@ const chromeStorage: EngineStorage = {
     remove: async (key) => { await chrome.storage.local.remove(key); },
 };
 
-/** 数据页签（规则/请求头/存储/JWT）的操作对象：当前窗口的活动标签页 */
+/** 数据页签（规则/请求头/存储/JWT）的操作对象：最近聚焦的普通浏览器窗口的活动标签页 */
 const resolveTabId = async (): Promise<number | null> => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' });
     return typeof tab?.id === 'number' ? tab.id : null;
 };
 
@@ -344,14 +344,23 @@ chrome.runtime.onMessage.addListener((message: PanelRequest, _sender, sendRespon
     return true;
 });
 
-chrome.action.onClicked.addListener((tab) => {
-    if (typeof tab.id !== 'number') return;
-    /*
-     * 注入是幂等的：content.js 自己判断是首次展开还是再次点击收起，SW 不记状态
-     * （记了就会和页面里真实的那份状态漂移）。
-     * chrome:// 这类页面不允许注入内容脚本，此时没有可用的浮层。
-     */
-    void chrome.scripting
-        .executeScript({ target: { tabId: tab.id }, files: ['content.js'] })
-        .catch(() => undefined);
+const PANEL_URL = chrome.runtime.getURL('panel.html');
+
+const openPanelWindow = async (): Promise<void> => {
+    const existingTabs = await chrome.tabs.query({ url: PANEL_URL });
+    const existing = existingTabs.find((t) => typeof t.windowId === 'number');
+    if (existing && typeof existing.windowId === 'number') {
+        await chrome.windows.update(existing.windowId, { focused: true });
+        return;
+    }
+    await chrome.windows.create({
+        url: PANEL_URL,
+        type: 'popup',
+        width: 520,
+        height: 760,
+    });
+};
+
+chrome.action.onClicked.addListener(() => {
+    void openPanelWindow().catch(() => undefined);
 });

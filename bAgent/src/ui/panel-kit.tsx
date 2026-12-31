@@ -92,7 +92,6 @@ export interface PanelShellProps {
     label: string;
     hint: string;
     toolbar?: ReactNode;
-    panelAlpha?: number;
     /** 面板页在 iframe 里时的关闭入口；直接以页面方式打开时没有这一项 */
     onClose?: () => void;
     children: ReactNode;
@@ -120,7 +119,6 @@ export const PanelShell = ({
     label,
     hint,
     toolbar,
-    panelAlpha = 0.97,
     onClose,
     children,
 }: PanelShellProps) => {
@@ -138,10 +136,7 @@ export const PanelShell = ({
 
     return (
     <div className="relative h-full w-full font-sans text-slate-800 select-none">
-        <div
-            className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-900/12"
-            style={{ backgroundColor: `rgba(255, 255, 255, ${Math.min(1, Math.max(0, panelAlpha))})` }}
-        >
+        <div className="flex h-full w-full flex-col overflow-hidden bg-white">
             <header
                 data-overlay-drag-handle=""
                 onPointerDown={onHeaderPointerDown}

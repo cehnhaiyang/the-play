@@ -16,17 +16,23 @@ const has = (perm) => perms.has(perm);
 
 const listeners = [];
 const actionClicks = [];
-const injected = [];
+const createdWindows = [];
 global.chrome = {
     runtime: {
         onMessage: { addListener: (fn) => listeners.push(fn) },
         sendMessage: async () => ({ ok: true }),
+        getURL: (file) => `chrome-extension://ifmfiodhjnokoofnillmcienlgpdmgkd/${file}`,
         connectNative: has('nativeMessaging')
             ? () => { throw new Error('Specified native messaging host not found'); }
             : undefined,
         lastError: null,
     },
     action: { onClicked: { addListener: (fn) => actionClicks.push(fn) } },
+    windows: {
+        create: async (details) => { createdWindows.push(details); return { id: 1 }; },
+        update: async (id, details) => { focusedWindows.push({ id, details }); },
+        update: async () => undefined,
+    },
     storage: has('storage') ? {
         local: {
             get: async (k) => {
@@ -53,7 +59,7 @@ global.chrome = {
     } : undefined,
     webNavigation: has('webNavigation') ? { onCompleted: { addListener: () => undefined } } : undefined,
     debugger: has('debugger') ? { attach: async () => undefined, sendCommand: async () => ({}) } : undefined,
-    scripting: has('scripting') ? { executeScript: async (details) => { injected.push(details); return []; } } : undefined,
+    scripting: has('scripting') ? { executeScript: async () => [] } : undefined,
     cookies: has('cookies') ? { getAll: async () => [], set: async () => ({}), remove: async () => undefined } : undefined,
     offscreen: has('offscreen') ? { hasDocument: async () => false, createDocument: async () => undefined } : undefined,
 };
@@ -67,14 +73,12 @@ assert.ok(entry, '应注册带 sendResponse 的消息监听器');
 const ask = (message) => new Promise((resolve) => entry(message, {}, resolve));
 
 const main = async () => {
-    injected.length = 0;
+    createdWindows.length = 0;
     actionClicks[0]({ id: 7, windowId: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.deepEqual(
-        injected,
-        [{ target: { tabId: 7 }, files: ['content.js'] }],
-        '图标点击应把 content.js 注入当前标签页',
-    );
+    assert.equal(createdWindows.length, 1, '图标点击应创建一个面板窗口');
+    assert.equal(createdWindows[0].type, 'popup');
+    assert.equal(createdWindows[0].url, 'chrome-extension://ifmfiodhjnokoofnillmcienlgpdmgkd/panel.html');
 
     const state = await ask({ kind: 'get-state' });
     assert.ok(state.ok, `get-state 失败：${state.error}`);

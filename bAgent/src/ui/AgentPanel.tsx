@@ -10,10 +10,8 @@ import {
     findCookieByKey,
     isFieldRuleDropped,
     isHeaderRuleDropped,
-    loadStr,
     pickJwtCandidates,
     ruleTargetKey,
-    saveStr,
 } from '../engine/support/index';
 import {
     agentAction,
@@ -80,17 +78,6 @@ const SESSION_BUTTON = 'shrink-0 rounded-lg bg-slate-900/[0.06] px-2.5 py-1 text
  * 不会静默改成别的档位。
  */
 const COMPACT_RATIOS = [0.4, 0.6, 0.8, 1] as const;
-
-/** 展开面板背景不透明度的落盘键 / 范围。0.45 以下浅色底上的深色文字开始难读 */
-const PANEL_ALPHA_KEY = 'agent-panel-alpha';
-const PANEL_ALPHA_MIN = 0.45;
-const PANEL_ALPHA_MAX = 1;
-const PANEL_ALPHA_DEFAULT = 0.97;
-
-const clampPanelAlpha = (value: number): number => {
-    if (!Number.isFinite(value)) return PANEL_ALPHA_DEFAULT;
-    return Math.min(PANEL_ALPHA_MAX, Math.max(PANEL_ALPHA_MIN, value));
-};
 
 /**
  * Agent 面板页。
@@ -202,10 +189,6 @@ const AgentPanel = ({
     const [tab, setTab] = useState<AgentTab>('chat');
     /** 面板当前是否展开，用来恢复滚动位置 */
     const panelOpen = open;
-    /** 展开面板的背景不透明度，用户可调 */
-    const [panelAlpha, setPanelAlpha] = useState(() => (
-        clampPanelAlpha(parseFloat(loadStr(PANEL_ALPHA_KEY, String(PANEL_ALPHA_DEFAULT), '')))
-    ));
     /** 当前展开的是哪条压缩分界线之前的消息；新压缩换了分界线 id，自然重新收起 */
     const [historyExpandedFor, setHistoryExpandedFor] = useState<string | null>(null);
 
@@ -611,12 +594,6 @@ const AgentPanel = ({
                 ? '将提交 1 条消息：#1'
                 : `将提交 ${messages.length} 条消息：#1–#${messages.length}`;
 
-    const updatePanelAlpha = useCallback((raw: string) => {
-        const next = clampPanelAlpha(parseFloat(raw));
-        setPanelAlpha(next);
-        saveStr(PANEL_ALPHA_KEY, String(next), '');
-    }, []);
-
     const renderMessage = (message: AgentMessage, index: number) => (
         <MessageRowMemo
             key={message.id}
@@ -874,7 +851,6 @@ const AgentPanel = ({
             accent="from-fuchsia-500 via-purple-500 to-indigo-500"
             icon={<TerminalIcon className="h-6 w-6" />}
             toolbar={toolbar}
-            panelAlpha={panelAlpha}
             onClose={onClose}
         >
             {!connected && (
@@ -898,24 +874,6 @@ const AgentPanel = ({
             )}
 
             {tabBar}
-
-            <div className="flex shrink-0 items-center gap-2 border-b border-slate-900/[0.07] px-3 py-1 text-[10px] text-slate-500">
-                <span className="shrink-0 font-medium text-slate-600">面板背景</span>
-                <input
-                    type="range"
-                    min={PANEL_ALPHA_MIN}
-                    max={PANEL_ALPHA_MAX}
-                    step={0.05}
-                    value={panelAlpha}
-                    onChange={(e) => updatePanelAlpha(e.target.value)}
-                    aria-label="面板背景不透明度"
-                    title="拖动调节展开面板的背景不透明度"
-                    className="h-1 min-w-24 flex-1 accent-fuchsia-600"
-                />
-                <span className="w-9 shrink-0 text-right font-mono text-[10px] text-slate-500">
-                    {Math.round(panelAlpha * 100)}%
-                </span>
-            </div>
 
             {tab === 'rules' && (
                 <TabPanel id="rules">

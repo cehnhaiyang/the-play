@@ -1,12 +1,6 @@
 /*
  * Agent 面板页的样式。
  *
- * ## 为什么底色是透明的
- *
- * 面板页由内容脚本以 iframe 浮在当前页面之上，页面本身不动。画布必须透明，
- * 面板外壳的 rgba 底色（见 panel-kit.tsx 的 panelAlpha）才能透出底下的页面；
- * 写死 #fff 会让「面板背景」不透明度变成摆设。
- *
  * ## 与主界面那份分开的原因
  *
  * 主界面（index.css）的 body 有一层深色径向渐变底色，那是给 1280×800 的
@@ -25,8 +19,7 @@
         width: 100%;
         height: 100%;
         margin: 0;
-        /* 透明画布：透出浮层底下的页面 */
-        background: transparent;
+        background: #ffffff;
         overflow: hidden;
     }
 

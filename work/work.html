@@ -3837,16 +3837,16 @@
             /* ── 服务商与接驳（对话与工坊共用） ── */
             const PROVIDERS = {
                 agent2api: { label: 'AGENT2API', models: ['glm-5.2', 'glm-5.3', 'Hy4-Flash', 'sensenova-6-9-flash'], defaultModel: 'glm-5.2', base: 'http://127.0.0.1:3065/v1', keyPlaceholder: 'sk-a2a-2af6b85cba3b204f2ca7b440ede630db' },
-                gemini2api: { label: 'GEMINI2API', models: ['4 Argon', '3.8 Flash', '3.1 pro', '3.5 Flash-Lite'], defaultModel: '4 Argon', base: 'http://127.0.0.1:8787/v1', keyPlaceholder: 'sk-gemini' },
+                gemini: { label: 'GEMINI', models: ['auto', 'task_1'], defaultModel: 'auto', base: 'http://127.0.0.1:8787/v1', keyPlaceholder: 'sk-gemini' },
                 jarvis: {
                     label: 'JARVIS', models: ['gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra'], defaultModel: 'gpt-6.1-sol',
                     base: 'https://jarvisai.to/v1', keyPlaceholder: 'sk-4da7d2ef65f3f5d72ce2014fb800c0fcc9fc9ae50ffc620ce156f13c0165f50c', wire: 'responses',
                     /* Responses 接口的思考档位字段是 reasoning.effort，而不是 chat completions 的顶层 reasoning_effort */
                     think: { build: effort => ({ reasoning: { effort } }) }
                 },
-                chatglm: {
-                    label: 'CHATGLM',
-                    models: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'],
+                web_gateway: {
+                    label: 'WEB_GATEWAY',
+                    models: ['glm-5.4', 'glm-5.3'],
                     defaultModel: 'glm-5.4',
                     base: 'http://127.0.0.1:8787/v1',
                     keyPlaceholder: '1',
@@ -3854,15 +3854,11 @@
                 }
             };
             const THINK_MODELS = [
-                'glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'glm-5.4', 'Hy4-Flash', 'sensenova-6-9-flash', 'gemini-4-hydrogen',
-                '4 Argon', '3.8 Flash', '3.1 pro', '3.5 Flash-Lite',
+                'glm-5.2', 'glm-5.3', 'glm-5.4',
                 'gpt-6.1-sol', 'gpt-6.3-astra', 'gpt-6-astra'
             ];
             const THINK_LEVELS = {
-                'glm-5.2': ['low', 'high', 'max'], 'glm-5.3': ['low', 'high', 'max'], 'glm-5.3-flash': ['low', 'high', 'max'], 'glm-5.4': ['low', 'high', 'max'],
-                'Hy4-Flash': ['high'], 'sensenova-6-9-flash': ['max'],
-                'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
-                '4 Argon': ['low', 'medium', 'high'], '3.8 Flash': ['low', 'medium', 'high'],
+                'glm-5.2': ['low', 'high', 'max'], 'glm-5.3': ['low', 'high', 'max'], 'glm-5.4': ['low', 'high', 'max'],
                 'gpt-6.1-sol': ['low', 'medium', 'high', 'xhigh', 'max'],
                 'gpt-6-astra': ['low', 'medium', 'high', 'xhigh', 'max'],
                 'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
